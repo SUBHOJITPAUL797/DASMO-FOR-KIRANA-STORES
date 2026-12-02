@@ -8,6 +8,34 @@ plugins {
   alias(libs.plugins.google.services)
 }
 
+fun parseVersionCodeFromName(versionName: String): Int {
+  val clean = versionName.trim().removePrefix("v").removePrefix("V")
+  val basePart = clean.substringBefore("-").substringBefore("+")
+  val nums = basePart.split(".").mapNotNull { it.filter(Char::isDigit).toIntOrNull() }
+  val major = nums.getOrElse(0) { 1 }.coerceIn(0, 99)
+  val minor = nums.getOrElse(1) { 0 }.coerceIn(0, 99)
+  val patch = nums.getOrElse(2) { 0 }.coerceIn(0, 99)
+  val preSuffix = clean.substringAfter("-", "")
+  val preOrdinal = if (preSuffix.isBlank()) {
+    99
+  } else {
+    preSuffix.filter(Char::isDigit).toIntOrNull()?.coerceIn(0, 98) ?: 1
+  }
+  return (major * 10000 + minor * 100 + patch) * 100 + preOrdinal
+}
+
+val resolvedVersionName = (findProperty("APP_VERSION_NAME") as? String)?.takeIf { it.isNotBlank() }
+  ?: System.getenv("APP_VERSION_NAME")?.takeIf { it.isNotBlank() }
+  ?: "1.0.0"
+
+val resolvedVersionCode = (findProperty("APP_VERSION_CODE") as? String)?.toIntOrNull()
+  ?: System.getenv("APP_VERSION_CODE")?.toIntOrNull()
+  ?: parseVersionCodeFromName(resolvedVersionName)
+
+val resolvedUpdateRepo = (findProperty("UPDATE_REPO_SLUG") as? String)?.takeIf { it.isNotBlank() }
+  ?: System.getenv("UPDATE_REPO_SLUG")?.takeIf { it.isNotBlank() }
+  ?: "SUBHOJITPAUL797/DASMO-FOR-KIRANA-STORES"
+
 android {
   namespace = "com.example"
   compileSdk { version = release(36) { minorApiLevel = 1 } }
@@ -16,8 +44,9 @@ android {
     applicationId = "com.aistudio.kiranaflow.xmzpvk"
     minSdk = 24
     targetSdk = 36
-    versionCode = 1
-    versionName = "1.0"
+    versionCode = resolvedVersionCode
+    versionName = resolvedVersionName
+    buildConfigField("String", "UPDATE_REPO_SLUG", "\"$resolvedUpdateRepo\"")
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

@@ -93,12 +93,16 @@ import com.example.ui.theme.KiranaFlowTheme
 import com.example.ui.viewmodel.PosViewModel
 import com.example.ui.viewmodel.ScanResolution
 import com.example.util.AppUpdateCheckState
+import com.example.util.AppUpdateDownloadState
 import com.example.util.BarcodeAndReceiptUtils
 import com.example.util.GitHubUpdateManager
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 object Routes {
     const val BILL = "bill"
@@ -223,33 +227,62 @@ private fun MainPosShell(
     var showSettingsSheet by remember { mutableStateOf(false) }
     var showUpdateCenterSheet by remember { mutableStateOf(false) }
 
-    var configuredGithubRepo by remember {
-        mutableStateOf(GitHubUpdateManager.getConfiguredRepoSlug(context))
-    }
     var autoCheckUpdates by remember {
         mutableStateOf(GitHubUpdateManager.isAutoCheckEnabled(context))
-    }
-    var includePrereleases by remember {
-        mutableStateOf(GitHubUpdateManager.isIncludePrereleases(context))
     }
     var lastCheckedLabel by remember {
         mutableStateOf(GitHubUpdateManager.getLastCheckedLabel(context))
     }
     var updateCheckState by remember {
-        mutableStateOf<AppUpdateCheckState>(
-            if (configuredGithubRepo.isBlank()) {
-                AppUpdateCheckState.NeedsRepoSetup(GitHubUpdateManager.currentInstalledVersion())
-            } else {
-                AppUpdateCheckState.Idle
+        mutableStateOf<AppUpdateCheckState>(AppUpdateCheckState.Idle)
+    }
+    var updateDownloadState by remember {
+        mutableStateOf<AppUpdateDownloadState>(AppUpdateDownloadState.Idle)
+    }
+    var activeDownloadJob by remember { mutableStateOf<Job?>(null) }
+
+    fun refreshUpdateCheck() {
+        scope.launch {
+            updateCheckState = AppUpdateCheckState.Checking
+            val checkResult = GitHubUpdateManager.checkForUpdates(context)
+            updateCheckState = checkResult
+            lastCheckedLabel = GitHubUpdateManager.getLastCheckedLabel(context)
+            if (checkResult is AppUpdateCheckState.UpdateAvailable) {
+                val cachedApk = withContext(Dispatchers.IO) {
+                    GitHubUpdateManager.findCachedVerifiedApk(context, checkResult.latestRelease)
+                }
+                if (cachedApk != null && updateDownloadState !is AppUpdateDownloadState.Downloading) {
+                    updateDownloadState = if (GitHubUpdateManager.canInstallPackages(context)) {
+                        AppUpdateDownloadState.ReadyToInstall(cachedApk, cachedApk.name)
+                    } else {
+                        AppUpdateDownloadState.NeedsInstallPermission(cachedApk, cachedApk.name)
+                    }
+                }
+            } else if (updateDownloadState !is AppUpdateDownloadState.Downloading) {
+                updateDownloadState = AppUpdateDownloadState.Idle
+            }
+        }
+    }
+
+    fun installVerifiedApk(apkFile: java.io.File) {
+        if (!GitHubUpdateManager.canInstallPackages(context)) {
+            updateDownloadState = AppUpdateDownloadState.NeedsInstallPermission(apkFile, apkFile.name)
+            return
+        }
+        val launchRes = GitHubUpdateManager.launchApkInstaller(context, apkFile)
+        updateDownloadState = launchRes.fold(
+            onSuccess = { AppUpdateDownloadState.InstallerLaunched(apkFile, apkFile.name) },
+            onFailure = { err ->
+                AppUpdateDownloadState.Failed(
+                    err.localizedMessage ?: "Could not open the Android package installer."
+                )
             }
         )
     }
 
     LaunchedEffect(Unit) {
-        if (configuredGithubRepo.isNotBlank() && autoCheckUpdates) {
-            updateCheckState = AppUpdateCheckState.Checking(configuredGithubRepo)
-            updateCheckState = GitHubUpdateManager.checkForUpdates(context)
-            lastCheckedLabel = GitHubUpdateManager.getLastCheckedLabel(context)
+        if (autoCheckUpdates) {
+            refreshUpdateCheck()
         }
     }
 
@@ -448,7 +481,6 @@ private fun MainPosShell(
                                 shopProfile = shopProfile,
                                 logsCount = logsCount,
                                 updateState = updateCheckState,
-                                configuredRepo = configuredGithubRepo,
                                 onSelectBill = { selectedReceiptBill = it },
                                 onQuickRestock = { product, deltaQty ->
                                     viewModel.quickRestockProduct(product, deltaQty)
@@ -643,7 +675,7 @@ private fun MainPosShell(
     if (showSettingsSheet) {
         ShopSettingsSheet(
             profile = shopProfile,
-            configuredRepo = configuredGithubRepo,
+            updateState = updateCheckState,
             installedVersion = GitHubUpdateManager.currentInstalledVersion(),
             onSave = { sName, owner, upi, phone ->
                 viewModel.updateShopProfile(sName, owner, upi, phone)
@@ -693,46 +725,44 @@ private fun MainPosShell(
     if (showUpdateCenterSheet) {
         AppUpdateCenterSheet(
             updateState = updateCheckState,
-            configuredRepo = configuredGithubRepo,
+            downloadState = updateDownloadState,
             autoCheckOnStartup = autoCheckUpdates,
-            includePrereleases = includePrereleases,
             lastCheckedLabel = lastCheckedLabel,
-            onSaveAndCheck = { rawRepo, autoCheck, includePre ->
-                val savedSlug = GitHubUpdateManager.saveRepoConfiguration(
-                    context = context,
-                    rawRepoInput = rawRepo,
-                    autoCheckOnStartup = autoCheck,
-                    includePrereleases = includePre
-                )
-                configuredGithubRepo = savedSlug
-                autoCheckUpdates = autoCheck
-                includePrereleases = includePre
-
-                if (savedSlug.isNotBlank() && GitHubUpdateManager.isValidRepoSlug(savedSlug)) {
-                    scope.launch {
-                        updateCheckState = AppUpdateCheckState.Checking(savedSlug)
-                        updateCheckState = GitHubUpdateManager.checkForUpdates(
-                            context = context,
-                            overrideRepoInput = savedSlug,
-                            includePrereleasesOverride = includePre
-                        )
-                        lastCheckedLabel = GitHubUpdateManager.getLastCheckedLabel(context)
-                    }
-                } else {
-                    updateCheckState = AppUpdateCheckState.NeedsRepoSetup(
-                        currentVersion = GitHubUpdateManager.currentInstalledVersion()
+            onCheckNow = { refreshUpdateCheck() },
+            onToggleAutoCheck = { enabled ->
+                autoCheckUpdates = enabled
+                GitHubUpdateManager.setAutoCheckEnabled(context, enabled)
+            },
+            onDownloadAndInstall = { release ->
+                activeDownloadJob?.cancel()
+                activeDownloadJob = scope.launch {
+                    val result = GitHubUpdateManager.downloadAndVerifyApk(
+                        context = context,
+                        release = release,
+                        onProgress = { progressState ->
+                            updateDownloadState = progressState
+                        }
                     )
+                    updateDownloadState = result
+                    if (result is AppUpdateDownloadState.ReadyToInstall) {
+                        installVerifiedApk(result.apkFile)
+                    }
                 }
             },
-            onTriggerPreviewRelease = { rawRepo ->
-                val slug = GitHubUpdateManager.normalizeRepoSlug(rawRepo).ifBlank { "your-org/kiranaflow-pos" }
-                val sampleRelease = GitHubUpdateManager.buildSampleReleasePreview(slug)
-                updateCheckState = AppUpdateCheckState.UpdateAvailable(
-                    currentVersion = GitHubUpdateManager.currentInstalledVersion(),
-                    latestRelease = sampleRelease,
-                    repoSlug = slug,
-                    checkedAtLabel = "Live Preview"
-                )
+            onCancelDownload = {
+                activeDownloadJob?.cancel()
+                activeDownloadJob = null
+                updateDownloadState = AppUpdateDownloadState.Idle
+            },
+            onInstallApk = { apkFile ->
+                installVerifiedApk(apkFile)
+            },
+            onPermissionReturned = { apkFile ->
+                if (GitHubUpdateManager.canInstallPackages(context)) {
+                    installVerifiedApk(apkFile)
+                } else {
+                    updateDownloadState = AppUpdateDownloadState.NeedsInstallPermission(apkFile, apkFile.name)
+                }
             },
             onDismiss = { showUpdateCenterSheet = false }
         )

@@ -10,10 +10,15 @@
 /.idea/assetWizardSettings.xml
 .DS_Store
 /build
+/dist
 /captures
 .externalNativeBuild
 .cxx
 local.properties
 .env
+.env.signing
+*.jks
+*.keystore
+app/google-services.json
 debug.keystore
 *-debug.log

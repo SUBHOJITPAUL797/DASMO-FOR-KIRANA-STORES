@@ -1,7 +1,8 @@
 package com.example.ui.sheets
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -18,12 +19,9 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -34,23 +32,18 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.OpenInNew
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudDownload
-import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.ErrorOutline
-import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.InstallMobile
 import androidx.compose.material.icons.rounded.NewReleases
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.RocketLaunch
+import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.SystemUpdate
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -58,14 +51,13 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -86,35 +78,44 @@ import androidx.compose.ui.unit.dp
 import com.example.ui.theme.UberCharcoal
 import com.example.ui.theme.UberSlate
 import com.example.util.AppUpdateCheckState
+import com.example.util.AppUpdateDownloadState
 import com.example.util.GitHubReleaseInfo
 import com.example.util.GitHubUpdateManager
+import java.io.File
+import java.util.Locale
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AppUpdateCenterSheet(
     updateState: AppUpdateCheckState,
-    configuredRepo: String,
+    downloadState: AppUpdateDownloadState,
     autoCheckOnStartup: Boolean,
-    includePrereleases: Boolean,
     lastCheckedLabel: String,
-    onSaveAndCheck: (repoSlug: String, autoCheck: Boolean, includePre: Boolean) -> Unit,
-    onTriggerPreviewRelease: (repoSlug: String) -> Unit,
+    onCheckNow: () -> Unit,
+    onToggleAutoCheck: (Boolean) -> Unit,
+    onDownloadAndInstall: (GitHubReleaseInfo) -> Unit,
+    onCancelDownload: () -> Unit,
+    onInstallApk: (File) -> Unit,
+    onPermissionReturned: (File) -> Unit,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
-    var repoInput by remember(configuredRepo) { mutableStateOf(configuredRepo) }
-    var autoCheck by remember(autoCheckOnStartup) { mutableStateOf(autoCheckOnStartup) }
-    var includePre by remember(includePrereleases) { mutableStateOf(includePrereleases) }
-    var showRepoConfigEditor by remember(configuredRepo) {
-        mutableStateOf(configuredRepo.isBlank() || updateState is AppUpdateCheckState.NeedsRepoSetup)
+    var pendingPermissionApk by remember { mutableStateOf<File?>(null) }
+
+    val installPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) {
+        val targetApk = pendingPermissionApk
+            ?: (downloadState as? AppUpdateDownloadState.NeedsInstallPermission)?.apkFile
+        pendingPermissionApk = null
+        if (targetApk != null) {
+            onPermissionReturned(targetApk)
+        }
     }
 
-    val normalizedPreview = remember(repoInput) {
-        GitHubUpdateManager.normalizeRepoSlug(repoInput)
-    }
-    val isValidSlug = remember(normalizedPreview) {
-        GitHubUpdateManager.isValidRepoSlug(normalizedPreview)
-    }
+    val isDownloadingOrVerifying =
+        downloadState is AppUpdateDownloadState.Downloading ||
+            downloadState is AppUpdateDownloadState.Verifying
 
     val infiniteTransition = rememberInfiniteTransition(label = "update_pulse")
     val pulseScale by infiniteTransition.animateFloat(
@@ -183,11 +184,11 @@ fun AppUpdateCenterSheet(
                     }
                     Column {
                         Text(
-                            text = "In-App Update Center",
+                            text = "App Updates",
                             style = MaterialTheme.typography.headlineSmall
                         )
                         Text(
-                            text = "Direct updates from your GitHub Releases",
+                            text = "Keep KiranaFlow fast, secure & up to date",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -198,7 +199,7 @@ fun AppUpdateCenterSheet(
                 }
             }
 
-            // Installed Version & Status Banner Card (Uber / Swiggy Dark Gradient Card)
+            // Installed Version & Status Banner Card
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -206,7 +207,7 @@ fun AppUpdateCenterSheet(
                     .background(Brush.linearGradient(listOf(UberCharcoal, UberSlate)))
                     .padding(18.dp)
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -229,9 +230,11 @@ fun AppUpdateCenterSheet(
                         val statusBadgeColor by animateColorAsState(
                             targetValue = when (updateState) {
                                 is AppUpdateCheckState.UpdateAvailable -> Color(0xFFFC8019)
-                                is AppUpdateCheckState.UpToDate -> Color(0xFF0C831F)
+                                is AppUpdateCheckState.UpToDate,
+                                is AppUpdateCheckState.NoReleasesPublished -> Color(0xFF0C831F)
                                 is AppUpdateCheckState.Checking -> Color(0xFF2563EB)
-                                else -> Color(0xFF374151)
+                                is AppUpdateCheckState.Error -> Color(0xFFDC2626)
+                                AppUpdateCheckState.Idle -> Color(0xFF374151)
                             },
                             label = "badge_color"
                         )
@@ -243,12 +246,11 @@ fun AppUpdateCenterSheet(
                             Text(
                                 text = when (updateState) {
                                     is AppUpdateCheckState.UpdateAvailable -> "NEW UPDATE"
-                                    is AppUpdateCheckState.UpToDate -> "UP TO DATE"
+                                    is AppUpdateCheckState.UpToDate,
+                                    is AppUpdateCheckState.NoReleasesPublished -> "UP TO DATE"
                                     is AppUpdateCheckState.Checking -> "CHECKING..."
-                                    is AppUpdateCheckState.NeedsRepoSetup -> "REPO NOT SET"
-                                    is AppUpdateCheckState.NoReleasesPublished -> "READY FOR RELEASE"
-                                    is AppUpdateCheckState.Error -> "OFFLINE / ERROR"
-                                    AppUpdateCheckState.Idle -> "STANDBY"
+                                    is AppUpdateCheckState.Error -> "CHECK FAILED"
+                                    AppUpdateCheckState.Idle -> "READY"
                                 },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = Color.White,
@@ -257,37 +259,15 @@ fun AppUpdateCenterSheet(
                         }
                     }
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = if (configuredRepo.isNotBlank()) "GitHub: github.com/$configuredRepo"
-                                else "GitHub Repo: Not linked yet (Add below anytime)",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = Color(0xFFD1D5DB)
-                            )
-                            Text(
-                                text = "Last checked: $lastCheckedLabel",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = Color(0xFF9CA3AF)
-                            )
-                        }
-                        TextButton(
-                            onClick = { showRepoConfigEditor = !showRepoConfigEditor }
-                        ) {
-                            Text(
-                                text = if (showRepoConfigEditor) "Hide Setup" else "Change Repo",
-                                color = Color(0xFFFFB77C)
-                            )
-                        }
-                    }
+                    Text(
+                        text = "Last checked: $lastCheckedLabel",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color(0xFF9CA3AF)
+                    )
                 }
             }
 
-            // Animated Dynamic Release Status Panel
+            // Dynamic Status Panel
             AnimatedContent(
                 targetState = updateState,
                 transitionSpec = {
@@ -303,7 +283,11 @@ fun AppUpdateCenterSheet(
                             color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.3f), RoundedCornerShape(18.dp))
+                                .border(
+                                    1.dp,
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.3f),
+                                    RoundedCornerShape(18.dp)
+                                )
                         ) {
                             Row(
                                 modifier = Modifier.padding(18.dp),
@@ -317,11 +301,11 @@ fun AppUpdateCenterSheet(
                                 )
                                 Column {
                                     Text(
-                                        text = "Checking GitHub Releases...",
+                                        text = "Checking for updates...",
                                         style = MaterialTheme.typography.titleSmall
                                     )
                                     Text(
-                                        text = "Fetching latest tag & APK assets from github.com/${state.repoSlug}/releases",
+                                        text = "Looking for newer KiranaFlow builds",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -331,127 +315,39 @@ fun AppUpdateCenterSheet(
                     }
 
                     is AppUpdateCheckState.UpdateAvailable -> {
-                        ReleaseDetailCard(
+                        ReleaseUpdateCard(
                             release = state.latestRelease,
-                            isNewUpdate = true,
                             currentVersion = state.currentVersion,
-                            onDownloadApk = { url ->
-                                GitHubUpdateManager.openUrlInBrowser(context, url)
-                            },
-                            onOpenReleasePage = { url ->
-                                GitHubUpdateManager.openUrlInBrowser(context, url)
+                            downloadState = downloadState,
+                            onDownloadAndInstall = { onDownloadAndInstall(state.latestRelease) },
+                            onCancelDownload = onCancelDownload,
+                            onInstallApk = onInstallApk,
+                            onGrantInstallPermission = { apkFile ->
+                                pendingPermissionApk = apkFile
+                                installPermissionLauncher.launch(
+                                    GitHubUpdateManager.buildInstallPermissionIntent(context)
+                                )
                             }
                         )
                     }
 
                     is AppUpdateCheckState.UpToDate -> {
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Surface(
-                                shape = RoundedCornerShape(18.dp),
-                                color = MaterialTheme.colorScheme.secondaryContainer,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .border(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.35f), RoundedCornerShape(18.dp))
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(16.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.CheckCircle,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.secondary,
-                                        modifier = Modifier.size(28.dp)
-                                    )
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = "You're running the latest release!",
-                                            style = MaterialTheme.typography.titleSmall,
-                                            color = MaterialTheme.colorScheme.onSecondaryContainer
-                                        )
-                                        Text(
-                                            text = "Installed v${state.currentVersion} matches latest GitHub tag ${state.latestRelease.tagName}.",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f)
-                                        )
-                                    }
-                                }
-                            }
-
-                            ReleaseDetailCard(
-                                release = state.latestRelease,
-                                isNewUpdate = false,
-                                currentVersion = state.currentVersion,
-                                onDownloadApk = { url ->
-                                    GitHubUpdateManager.openUrlInBrowser(context, url)
-                                },
-                                onOpenReleasePage = { url ->
-                                    GitHubUpdateManager.openUrlInBrowser(context, url)
-                                }
+                            UpToDateBanner(
+                                version = state.currentVersion,
+                                subtitle = "You are running the latest KiranaFlow release."
                             )
+                            state.latestRelease?.let { latest ->
+                                InstalledReleaseNotesCard(release = latest)
+                            }
                         }
                     }
 
                     is AppUpdateCheckState.NoReleasesPublished -> {
-                        Surface(
-                            shape = RoundedCornerShape(18.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(18.dp))
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.RocketLaunch,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary
-                                    )
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = "Repository Linked • Waiting for First Release",
-                                            style = MaterialTheme.typography.titleSmall
-                                        )
-                                        Text(
-                                            text = "Connected to github.com/${state.repoSlug}. Whenever you publish a release tag (like v1.1.0) with an APK in the Releases section, users will immediately get the update here!",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                }
-
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    OutlinedButton(
-                                        onClick = {
-                                            GitHubUpdateManager.openUrlInBrowser(context, state.repoReleasesUrl)
-                                        },
-                                        shape = RoundedCornerShape(12.dp),
-                                        modifier = Modifier.weight(1f)
-                                    ) {
-                                        Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
-                                        Spacer(Modifier.width(6.dp))
-                                        Text("Open GitHub Releases")
-                                    }
-                                    AssistChip(
-                                        onClick = { onTriggerPreviewRelease(state.repoSlug) },
-                                        leadingIcon = {
-                                            Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
-                                        },
-                                        label = { Text("Simulate v1.4 Update") }
-                                    )
-                                }
-                            }
-                        }
+                        UpToDateBanner(
+                            version = state.currentVersion,
+                            subtitle = "Your app is active and up to date. Future releases will appear here automatically."
+                        )
                     }
 
                     is AppUpdateCheckState.Error -> {
@@ -474,7 +370,7 @@ fun AppUpdateCenterSheet(
                                         tint = MaterialTheme.colorScheme.error
                                     )
                                     Text(
-                                        text = "Could Not Fetch Release",
+                                        text = "Unable to Check for Updates",
                                         style = MaterialTheme.typography.titleSmall,
                                         color = MaterialTheme.colorScheme.onErrorContainer
                                     )
@@ -484,213 +380,75 @@ fun AppUpdateCenterSheet(
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onErrorContainer
                                 )
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    OutlinedButton(
-                                        onClick = {
-                                            onSaveAndCheck(repoInput, autoCheck, includePre)
-                                        },
-                                        shape = RoundedCornerShape(12.dp)
-                                    ) {
-                                        Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                                        Spacer(Modifier.width(6.dp))
-                                        Text("Retry Check")
-                                    }
-                                    TextButton(
-                                        onClick = { onTriggerPreviewRelease(repoInput) }
-                                    ) {
-                                        Text("Preview How Update Looks →")
-                                    }
-                                }
                             }
                         }
                     }
 
-                    is AppUpdateCheckState.NeedsRepoSetup, AppUpdateCheckState.Idle -> {
+                    AppUpdateCheckState.Idle -> {
                         Surface(
                             shape = RoundedCornerShape(18.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.3f), RoundedCornerShape(18.dp))
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Code,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary
-                                    )
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = "Plug In Your GitHub Repo Anytime",
-                                            style = MaterialTheme.typography.titleSmall
-                                        )
-                                        Text(
-                                            text = "Enter your GitHub repository below (or paste the full GitHub URL) whenever you create your repo. The app will automatically check its Releases section for new versions and APK downloads.",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                }
-                                AssistChip(
-                                    onClick = { onTriggerPreviewRelease(repoInput) },
-                                    leadingIcon = {
-                                        Icon(
-                                            Icons.Rounded.AutoAwesome,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                    },
-                                    label = { Text("Test Live Demo of v1.4.0 Release Banner") },
-                                    modifier = Modifier.testTag("simulate_github_release_chip")
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Expandable GitHub Repository Configuration Section
-            AnimatedVisibility(visible = showRepoConfigEditor) {
-                Surface(
-                    shape = RoundedCornerShape(18.dp),
-                    color = MaterialTheme.colorScheme.background,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(18.dp))
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Text(
-                            text = "GitHub Release Source Configuration",
-                            style = MaterialTheme.typography.titleSmall
-                        )
-
-                        OutlinedTextField(
-                            value = repoInput,
-                            onValueChange = { repoInput = it },
-                            label = { Text("GitHub Repo (owner/repo or URL)") },
-                            placeholder = { Text("e.g. subhojitpaul/kiranaflow-pos") },
-                            singleLine = true,
-                            shape = RoundedCornerShape(14.dp),
-                            supportingText = {
-                                if (repoInput.isNotBlank()) {
-                                    Text(
-                                        text = if (isValidSlug) {
-                                            "API Endpoint: api.github.com/repos/$normalizedPreview/releases/latest"
-                                        } else {
-                                            "Enter in format: username/repository-name"
-                                        },
-                                        color = if (isValidSlug) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.error
-                                    )
-                                } else {
-                                    Text("You can set or change your GitHub repo here anytime.")
-                                }
-                            },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("github_repo_input")
-                        )
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Auto-check for updates on app launch",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.Medium
-                                )
-                                Text(
-                                    text = "Shows a non-intrusive update banner when a newer GitHub tag is published",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            Switch(
-                                checked = autoCheck,
-                                onCheckedChange = { autoCheck = it }
-                            )
-                        }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Include Beta / Pre-releases",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.Medium
-                                )
-                                Text(
-                                    text = "Also check releases marked as pre-release on GitHub",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            Switch(
-                                checked = includePre,
-                                onCheckedChange = { includePre = it }
-                            )
-                        }
-
-                        // How GitHub Releases Work Guide
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Row(
-                                modifier = Modifier.padding(12.dp),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                verticalAlignment = Alignment.Top
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Info,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Text(
-                                    text = "How to publish an update later: In your GitHub repo, click 'Releases' → 'Draft a new release', add a version tag like v1.1.0, attach your compiled .apk file, and click Publish.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
+                            Text(
+                                text = "Tap 'Check for Updates Now' below to see if a newer version of KiranaFlow is available.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(16.dp)
+                            )
                         }
                     }
                 }
             }
 
-            // Primary Action Button: Check for Updates Now
+            // Auto-Check Preference Card
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.background,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(18.dp))
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Auto-check on app launch",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Text(
+                            text = "Notify automatically when a new KiranaFlow update is ready",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = autoCheckOnStartup,
+                        onCheckedChange = onToggleAutoCheck
+                    )
+                }
+            }
+
+            // Primary Check Button
             Button(
-                onClick = {
-                    onSaveAndCheck(repoInput, autoCheck, includePre)
-                },
+                onClick = onCheckNow,
+                enabled = updateState !is AppUpdateCheckState.Checking && !isDownloadingOrVerifying,
                 shape = RoundedCornerShape(16.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(54.dp)
-                    .testTag("check_github_updates_button")
+                    .testTag("check_updates_now_button")
             ) {
                 Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(20.dp))
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    text = if (repoInput.isBlank()) "Save Configuration"
-                    else "Save & Check GitHub Releases Now",
+                    text = if (updateState is AppUpdateCheckState.Checking) "Checking for Updates..." else "Check for Updates Now",
                     style = MaterialTheme.typography.labelLarge
                 )
             }
@@ -699,27 +457,90 @@ fun AppUpdateCenterSheet(
 }
 
 @Composable
-private fun ReleaseDetailCard(
-    release: GitHubReleaseInfo,
-    isNewUpdate: Boolean,
-    currentVersion: String,
-    onDownloadApk: (String) -> Unit,
-    onOpenReleasePage: (String) -> Unit
+private fun UpToDateBanner(
+    version: String,
+    subtitle: String
 ) {
     Surface(
-        shape = RoundedCornerShape(20.dp),
-        color = if (isNewUpdate) {
-            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
-        } else {
-            MaterialTheme.colorScheme.surface
-        },
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.secondaryContainer,
         modifier = Modifier
             .fillMaxWidth()
             .border(
-                width = if (isNewUpdate) 1.5.dp else 1.dp,
-                color = if (isNewUpdate) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
-                shape = RoundedCornerShape(20.dp)
+                1.dp,
+                MaterialTheme.colorScheme.secondary.copy(alpha = 0.35f),
+                RoundedCornerShape(18.dp)
             )
+    ) {
+        Row(
+            modifier = Modifier.padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.CheckCircle,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.secondary,
+                modifier = Modifier.size(28.dp)
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "KiranaFlow v$version is Up to Date",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun InstalledReleaseNotesCard(release: GitHubReleaseInfo) {
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surface,
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(18.dp))
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = "Current Release Notes (${release.tagName})",
+                style = MaterialTheme.typography.labelLarge
+            )
+            Text(
+                text = release.releaseNotes.trim(),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+private fun ReleaseUpdateCard(
+    release: GitHubReleaseInfo,
+    currentVersion: String,
+    downloadState: AppUpdateDownloadState,
+    onDownloadAndInstall: () -> Unit,
+    onCancelDownload: () -> Unit,
+    onInstallApk: (File) -> Unit,
+    onGrantInstallPermission: (File) -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(1.5.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(20.dp))
     ) {
         Column(
             modifier = Modifier.padding(18.dp),
@@ -738,7 +559,7 @@ private fun ReleaseDetailCard(
                     Icon(
                         imageVector = Icons.Rounded.NewReleases,
                         contentDescription = null,
-                        tint = if (isNewUpdate) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary,
+                        tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(22.dp)
                     )
                     Column {
@@ -748,32 +569,30 @@ private fun ReleaseDetailCard(
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "Tag ${release.tagName} • Published ${release.publishedAt}",
+                            text = "Version ${release.cleanVersion} • ${release.publishedAt}",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
 
-                if (isNewUpdate) {
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = MaterialTheme.colorScheme.secondary
-                    ) {
-                        Text(
-                            text = "v$currentVersion → ${release.tagName}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color.White,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                        )
-                    }
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.secondary
+                ) {
+                    Text(
+                        text = "v$currentVersion → v${release.cleanVersion}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
                 }
             }
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
             Text(
-                text = "What's New in ${release.tagName}",
+                text = "What's New in v${release.cleanVersion}",
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.onSurface
             )
@@ -794,42 +613,236 @@ private fun ReleaseDetailCard(
                 )
             }
 
-            val apkAsset = release.apkAsset
-            if (apkAsset != null) {
-                Button(
-                    onClick = { onDownloadApk(apkAsset.downloadUrl) },
-                    shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.secondary,
-                        contentColor = Color.White
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(52.dp)
-                        .testTag("download_release_apk_button")
-                ) {
-                    Icon(Icons.Rounded.CloudDownload, contentDescription = null, modifier = Modifier.size(20.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = "Download APK (${apkAsset.name} • ${apkAsset.formattedSize})",
-                        style = MaterialTheme.typography.labelLarge
-                    )
-                }
-            }
+            when (downloadState) {
+                is AppUpdateDownloadState.Downloading -> {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (downloadState.progressFraction != null) {
+                            LinearProgressIndicator(
+                                progress = { downloadState.progressFraction },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(8.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                            )
+                        } else {
+                            LinearProgressIndicator(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(8.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                            )
+                        }
 
-            if (release.htmlUrl.isNotBlank()) {
-                OutlinedButton(
-                    onClick = { onOpenReleasePage(release.htmlUrl) },
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                ) {
-                    Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text("View Release & Assets on GitHub")
+                        val pctLabel = downloadState.progressFraction?.let {
+                            "${(it * 100).toInt().coerceIn(0, 100)}%"
+                        } ?: "Downloading"
+                        val sizeLabel = if (downloadState.totalBytes > 0L) {
+                            "${formatMb(downloadState.bytesDownloaded)} / ${formatMb(downloadState.totalBytes)}"
+                        } else {
+                            formatMb(downloadState.bytesDownloaded)
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Downloading update • $pctLabel ($sizeLabel)",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+
+                        OutlinedButton(
+                            onClick = onCancelDownload,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Cancel Download")
+                        }
+                    }
+                }
+
+                AppUpdateDownloadState.Verifying -> {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        LinearProgressIndicator(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(8.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                        )
+                        Text(
+                            text = "Verifying update package security...",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+
+                is AppUpdateDownloadState.NeedsInstallPermission -> {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f), RoundedCornerShape(14.dp))
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Security,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                                Text(
+                                    text = "One-Time Install Permission Needed",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            Text(
+                                text = "Update is downloaded and verified. Allow 'Install unknown apps' for KiranaFlow in Settings, then press Back to install immediately.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Button(
+                                onClick = { onGrantInstallPermission(downloadState.apkFile) },
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.secondary,
+                                    contentColor = Color.White
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                            ) {
+                                Icon(Icons.Rounded.InstallMobile, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text("Allow & Install Update")
+                            }
+                        }
+                    }
+                }
+
+                is AppUpdateDownloadState.ReadyToInstall -> {
+                    Button(
+                        onClick = { onInstallApk(downloadState.apkFile) },
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.secondary,
+                            contentColor = Color.White
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(52.dp)
+                            .testTag("install_downloaded_apk_button")
+                    ) {
+                        Icon(Icons.Rounded.InstallMobile, contentDescription = null, modifier = Modifier.size(20.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = "Install Update Now",
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                    }
+                }
+
+                is AppUpdateDownloadState.InstallerLaunched -> {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = "Android installer opened. Tap 'Update' on the system prompt to complete.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.secondary,
+                            fontWeight = FontWeight.Medium
+                        )
+                        OutlinedButton(
+                            onClick = { onInstallApk(downloadState.apkFile) },
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Rounded.InstallMobile, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Re-open Installer")
+                        }
+                    }
+                }
+
+                is AppUpdateDownloadState.Failed -> {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.errorContainer,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = downloadState.message,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.padding(12.dp)
+                            )
+                        }
+                        Button(
+                            onClick = onDownloadAndInstall,
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.secondary,
+                                contentColor = Color.White
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(52.dp)
+                                .testTag("download_release_apk_button")
+                        ) {
+                            Icon(Icons.Rounded.CloudDownload, contentDescription = null, modifier = Modifier.size(20.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Retry Download & Install")
+                        }
+                    }
+                }
+
+                AppUpdateDownloadState.Idle -> {
+                    val apkAsset = release.apkAsset
+                    Button(
+                        onClick = onDownloadAndInstall,
+                        enabled = apkAsset != null,
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.secondary,
+                            contentColor = Color.White
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(52.dp)
+                            .testTag("download_release_apk_button")
+                    ) {
+                        Icon(Icons.Rounded.CloudDownload, contentDescription = null, modifier = Modifier.size(20.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = if (apkAsset != null) {
+                                "Download & Install (${apkAsset.formattedSize})"
+                            } else {
+                                "Update Package Preparing..."
+                            },
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                    }
                 }
             }
         }
+    }
+}
+
+private fun formatMb(bytes: Long): String {
+    if (bytes <= 0L) return "0 MB"
+    return if (bytes >= 1024L * 1024L) {
+        String.format(Locale.US, "%.1f MB", bytes / (1024.0 * 1024.0))
+    } else {
+        String.format(Locale.US, "%.0f KB", bytes / 1024.0)
     }
 }

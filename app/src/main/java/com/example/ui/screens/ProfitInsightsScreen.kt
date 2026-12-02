@@ -77,7 +77,6 @@ fun ProfitInsightsScreen(
     shopProfile: ShopProfile?,
     logsCount: Int,
     updateState: AppUpdateCheckState,
-    configuredRepo: String,
     onSelectBill: (Bill) -> Unit,
     onQuickRestock: (Product, Double) -> Unit,
     onOpenAuditLogs: () -> Unit,
@@ -309,9 +308,10 @@ fun ProfitInsightsScreen(
                         }
                     }
 
-                    // In-App GitHub Release Update System Card
+                    // In-App Update System Card
                     item {
-                        val isNewUpdate = updateState is AppUpdateCheckState.UpdateAvailable
+                        val availableUpdate = updateState as? AppUpdateCheckState.UpdateAvailable
+                        val isNewUpdate = availableUpdate != null
                         Surface(
                             shape = RoundedCornerShape(18.dp),
                             color = if (isNewUpdate) {
@@ -327,7 +327,7 @@ fun ProfitInsightsScreen(
                                     RoundedCornerShape(18.dp)
                                 )
                                 .clickable(onClick = onOpenUpdateCenter)
-                                .testTag("profit_github_update_card")
+                                .testTag("profit_update_card")
                         ) {
                             Row(
                                 modifier = Modifier
@@ -357,19 +357,19 @@ fun ProfitInsightsScreen(
                                     }
                                     Column {
                                         Text(
-                                            text = if (isNewUpdate) {
-                                                "Update Available (${(updateState as AppUpdateCheckState.UpdateAvailable).latestRelease.tagName})"
+                                            text = if (availableUpdate != null) {
+                                                "Update Available (${availableUpdate.latestRelease.tagName})"
                                             } else {
-                                                "App Update Center • v${GitHubUpdateManager.currentInstalledVersion()}"
+                                                "App Updates • v${GitHubUpdateManager.currentInstalledVersion()}"
                                             },
                                             style = MaterialTheme.typography.titleSmall,
                                             fontWeight = FontWeight.Bold
                                         )
                                         Text(
-                                            text = if (configuredRepo.isNotBlank()) {
-                                                "GitHub Releases: github.com/$configuredRepo"
+                                            text = if (isNewUpdate) {
+                                                "Tap to download and install the latest update"
                                             } else {
-                                                "Check updates & link your GitHub Releases repo anytime"
+                                                "Tap to check for new app updates"
                                             },
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant

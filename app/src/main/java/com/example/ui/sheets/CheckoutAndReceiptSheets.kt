@@ -74,6 +74,7 @@ import com.example.data.model.PaymentMethod
 import com.example.data.model.Product
 import com.example.data.model.ProductUnitType
 import com.example.data.model.ShopProfile
+import com.example.util.AppUpdateCheckState
 import com.example.util.BarcodeAndReceiptUtils
 import java.util.Date
 import kotlin.math.floor
@@ -756,7 +757,7 @@ fun BillReceiptSheet(
 @Composable
 fun ShopSettingsSheet(
     profile: ShopProfile?,
-    configuredRepo: String,
+    updateState: AppUpdateCheckState,
     installedVersion: String,
     onSave: (shopName: String, ownerName: String, upiId: String, phone: String) -> Unit,
     onOpenUpdateCenter: () -> Unit,
@@ -885,16 +886,21 @@ fun ShopSettingsSheet(
                             modifier = Modifier.size(22.dp)
                         )
                         Column {
+                            val available = updateState as? AppUpdateCheckState.UpdateAvailable
                             Text(
-                                text = "In-App Update System (v$installedVersion)",
+                                text = if (available != null) {
+                                    "Update Available (${available.latestRelease.tagName})"
+                                } else {
+                                    "App Updates (v$installedVersion)"
+                                },
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
-                                text = if (configuredRepo.isNotBlank()) {
-                                    "Fetching from github.com/$configuredRepo/releases"
+                                text = if (available != null) {
+                                    "Tap to download and install the latest version"
                                 } else {
-                                    "Check updates or set your GitHub Release repository"
+                                    "Check for latest features & improvements"
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant

@@ -95,7 +95,7 @@ class ExampleUnitTest {
     }
 
     @Test
-    fun githubUpdater_normalizesRepoSlugs_comparesVersions_and_formatsAssets() {
+    fun githubUpdater_comparesVersions_parsesReleases_and_validatesDownloadSafety() {
         assertEquals(
             "subhojitpaul/kiranaflow-pos",
             com.example.util.GitHubUpdateManager.normalizeRepoSlug("https://github.com/subhojitpaul/kiranaflow-pos/releases")
@@ -109,12 +109,37 @@ class ExampleUnitTest {
         assertEquals(0, com.example.util.GitHubUpdateManager.compareVersions("v1.0.0", "1.0"))
         // Remote v0.9.5 < Local 1.0
         assertTrue(com.example.util.GitHubUpdateManager.compareVersions("v0.9.5", "1.0") < 0)
+        // Stable > prerelease, beta.2 > beta.1
+        assertTrue(com.example.util.GitHubUpdateManager.compareVersions("v1.1.0", "1.1.0-beta.1") > 0)
+        assertTrue(com.example.util.GitHubUpdateManager.compareVersions("v1.1.0-beta.2", "1.1.0-beta.1") > 0)
 
-        val preview = com.example.util.GitHubUpdateManager.buildSampleReleasePreview("subhojitpaul/kiranaflow-pos")
-        assertEquals("v1.4.0", preview.tagName)
-        assertEquals("1.4.0", preview.cleanVersion)
-        assertTrue(preview.apkAsset?.isApk == true)
-        assertEquals("14.2 MB", preview.apkAsset?.formattedSize)
+        assertEquals(
+            "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+            com.example.util.GitHubUpdateManager.parseSha256Hex(
+                "sha256:0123456789ABCDEF0123456789abcdef0123456789abcdef0123456789abcdef  KiranaFlow.apk"
+            )
+        )
+        assertNull(com.example.util.GitHubUpdateManager.parseSha256Hex("not-a-hash"))
+
+        assertTrue(
+            com.example.util.GitHubUpdateManager.isSafeHttpsDownloadUrl(
+                "https://objects.githubusercontent.com/github-production-release-asset/app.apk"
+            )
+        )
+        assertFalse(
+            com.example.util.GitHubUpdateManager.isSafeHttpsDownloadUrl(
+                "http://github.com/example/repo/releases/download/v1.0.0/app.apk"
+            )
+        )
+        assertFalse(
+            com.example.util.GitHubUpdateManager.isSafeHttpsDownloadUrl(
+                "https://evil-domain.example/app.apk"
+            )
+        )
+        assertEquals(
+            "KiranaFlow_v1.4.0.apk",
+            com.example.util.GitHubUpdateManager.sanitizeApkFileName("KiranaFlow v1.4.0.apk")
+        )
     }
 
     @Test

@@ -395,10 +395,11 @@ fun PosBillingScreen(
                             onClick = onOpenMultiStickerPrinter
                         )
 
-                        val hasUpdate = updateState is AppUpdateCheckState.UpdateAvailable
+                        val availableUpdate = updateState as? AppUpdateCheckState.UpdateAvailable
+                        val hasUpdate = availableUpdate != null
                         QuickToolActionPill(
-                            label = if (hasUpdate) {
-                                "Update ${(updateState as AppUpdateCheckState.UpdateAvailable).latestRelease.tagName}"
+                            label = if (availableUpdate != null) {
+                                "Update ${availableUpdate.latestRelease.tagName}"
                             } else {
                                 "Updates"
                             },
@@ -450,7 +451,7 @@ fun PosBillingScreen(
                                             modifier = Modifier.size(18.dp)
                                         )
                                         Text(
-                                            text = "Release ${available.latestRelease.tagName} Ready • ${available.latestRelease.releaseTitle}",
+                                            text = "Update ${available.latestRelease.tagName} Ready • ${available.latestRelease.releaseTitle}",
                                             style = MaterialTheme.typography.labelMedium,
                                             color = SaffronOrangeDeep,
                                             fontWeight = FontWeight.Bold,
