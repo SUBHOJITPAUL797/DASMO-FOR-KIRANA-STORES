@@ -1,0 +1,1013 @@
+package com.example.ui.sheets
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CloudDownload
+import androidx.compose.material.icons.rounded.CloudUpload
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.LocalOffer
+import androidx.compose.material.icons.rounded.Payments
+import androidx.compose.material.icons.rounded.Print
+import androidx.compose.material.icons.rounded.QrCode2
+import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.unit.dp
+import com.example.data.model.Bill
+import com.example.data.model.CartSummary
+import com.example.data.model.PaymentMethod
+import com.example.data.model.Product
+import com.example.data.model.ProductUnitType
+import com.example.data.model.ShopProfile
+import com.example.util.BarcodeAndReceiptUtils
+import java.util.Date
+import kotlin.math.floor
+
+@kotlin.OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun CartCheckoutSheet(
+    summary: CartSummary,
+    shopProfile: ShopProfile?,
+    negotiatedTotal: Double?,
+    isBusy: Boolean,
+    onIncrementPack: (Product) -> Unit,
+    onDecrementPack: (String) -> Unit,
+    onRemoveLine: (String) -> Unit,
+    onClearCart: () -> Unit,
+    onApplyNegotiatedTotal: (Double?) -> Unit,
+    onOpenSettings: () -> Unit,
+    onCompleteBill: (customerName: String, paymentMethod: PaymentMethod) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var negotiateText by remember(negotiatedTotal) {
+        mutableStateOf(negotiatedTotal?.let {
+            if (it == it.toLong().toDouble()) it.toLong().toString() else it.toString()
+        } ?: "")
+    }
+    var customerName by remember { mutableStateOf("") }
+    var paymentMethod by remember { mutableStateOf(PaymentMethod.UPI) }
+
+    val roundOffOptions = remember(summary.subtotal) {
+        val base = summary.subtotal
+        if (base <= 5.0) emptyList()
+        else {
+            listOf(
+                floor(base / 5.0) * 5.0,
+                floor(base / 10.0) * 10.0,
+                (floor(base / 10.0) * 10.0) - 10.0
+            ).filter { it > 0.0 && it < base - 0.01 }
+                .distinct()
+        }
+    }
+
+    val upiId = shopProfile?.upiId.orEmpty()
+    val shopName = shopProfile?.shopName ?: "KiranaFlow Store"
+    val upiUri = remember(upiId, shopName, summary.finalTotal) {
+        BarcodeAndReceiptUtils.buildUpiUri(
+            upiId = upiId,
+            shopName = shopName,
+            amount = summary.finalTotal,
+            billNumber = "LIVE"
+        )
+    }
+    val qrBitmap = remember(upiUri, paymentMethod) {
+        if (paymentMethod == PaymentMethod.UPI) {
+            BarcodeAndReceiptUtils.generateQrBitmap(upiUri, 460)
+        } else null
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = MaterialTheme.colorScheme.surface
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .imePadding()
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 24.dp)
+                .animateContentSize(),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Live Bill & Checkout", style = MaterialTheme.typography.headlineSmall)
+                    Text(
+                        text = "${summary.lines.size} items • Est. profit ${BarcodeAndReceiptUtils.formatRupees(summary.netProfit)}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.secondary
+                    )
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(
+                        onClick = onClearCart,
+                        modifier = Modifier.testTag("clear_cart_button")
+                    ) {
+                        Text("Clear", color = MaterialTheme.colorScheme.error)
+                    }
+                    IconButton(onClick = onDismiss, modifier = Modifier.size(48.dp)) {
+                        Icon(Icons.Rounded.Close, contentDescription = "Close bill")
+                    }
+                }
+            }
+
+            // Itemized Cart List
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.background,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(18.dp))
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    summary.lines.forEachIndexed { idx, line ->
+                        val item = line.cartItem
+                        val isPackProduct = item.product.parsedUnitType == ProductUnitType.PACK &&
+                            !item.product.id.startsWith("custom_")
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(item.product.name, style = MaterialTheme.typography.titleSmall)
+                                Text(
+                                    text = item.quantityLabel,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+
+                            if (isPackProduct) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(MaterialTheme.colorScheme.surface)
+                                        .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(10.dp))
+                                ) {
+                                    IconButton(
+                                        onClick = { onDecrementPack(item.product.id) },
+                                        modifier = Modifier.size(44.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.Remove,
+                                            contentDescription = "Decrease quantity",
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                    Text(
+                                        text = "${item.quantityUnits.toInt()}",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        modifier = Modifier.padding(horizontal = 4.dp)
+                                    )
+                                    IconButton(
+                                        onClick = { onIncrementPack(item.product) },
+                                        modifier = Modifier.size(44.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.Add,
+                                            contentDescription = "Increase quantity",
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+                            } else {
+                                IconButton(
+                                    onClick = { onRemoveLine(item.cartKey) },
+                                    modifier = Modifier.size(48.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.DeleteOutline,
+                                        contentDescription = "Remove item",
+                                        tint = MaterialTheme.colorScheme.error,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+
+                            Spacer(Modifier.width(8.dp))
+
+                            Column(horizontalAlignment = Alignment.End) {
+                                if (summary.discountAmount > 0.01) {
+                                    Text(
+                                        text = BarcodeAndReceiptUtils.formatRupees(line.originalTotal),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        textDecoration = TextDecoration.LineThrough
+                                    )
+                                }
+                                Text(
+                                    text = BarcodeAndReceiptUtils.formatRupees(line.discountedTotal),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                        if (idx < summary.lines.lastIndex) {
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        }
+                    }
+                }
+            }
+
+            // Smart Bargaining / Final Total Round-Off Card
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f), RoundedCornerShape(18.dp))
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.LocalOffer,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = "Bargain / Round-off Final Total",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedTextField(
+                            value = negotiateText,
+                            onValueChange = { negotiateText = it },
+                            label = { Text("Settled ₹ (Subtotal ${BarcodeAndReceiptUtils.formatRupees(summary.subtotal)})") },
+                            prefix = { Text("₹ ") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("negotiate_total_input")
+                        )
+                        Button(
+                            onClick = {
+                                val parsed = negotiateText.toDoubleOrNull()
+                                onApplyNegotiatedTotal(parsed)
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .height(54.dp)
+                                .testTag("apply_negotiated_total_button")
+                        ) {
+                            Text("Apply")
+                        }
+                    }
+
+                    if (roundOffOptions.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            roundOffOptions.forEach { amount ->
+                                FilterChip(
+                                    selected = negotiatedTotal == amount,
+                                    onClick = {
+                                        negotiateText = amount.toLong().toString()
+                                        onApplyNegotiatedTotal(amount)
+                                    },
+                                    label = { Text("Round ${BarcodeAndReceiptUtils.formatRupees(amount)}") }
+                                )
+                            }
+                        }
+                    }
+
+                    AnimatedVisibility(visible = summary.discountAmount > 0.01) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Discount ${BarcodeAndReceiptUtils.formatRupees(summary.discountAmount)} split proportionally across items",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.secondary,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(
+                                onClick = {
+                                    negotiateText = ""
+                                    onApplyNegotiatedTotal(null)
+                                }
+                            ) {
+                                Text("Reset")
+                            }
+                        }
+                    }
+                }
+            }
+
+            OutlinedTextField(
+                value = customerName,
+                onValueChange = { customerName = it },
+                label = { Text("Customer Name (Optional)") },
+                placeholder = { Text("Walk-in Customer") },
+                singleLine = true,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            // Payment Method Selector: UPI QR vs Cash
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                PaymentModeChip(
+                    selected = paymentMethod == PaymentMethod.UPI,
+                    icon = Icons.Rounded.QrCode2,
+                    label = "Online / UPI QR",
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("payment_mode_upi"),
+                    onClick = { paymentMethod = PaymentMethod.UPI }
+                )
+                PaymentModeChip(
+                    selected = paymentMethod == PaymentMethod.CASH,
+                    icon = Icons.Rounded.Payments,
+                    label = "Cash",
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("payment_mode_cash"),
+                    onClick = { paymentMethod = PaymentMethod.CASH }
+                )
+            }
+
+            // Live Dynamic UPI QR Code Card
+            AnimatedVisibility(visible = paymentMethod == PaymentMethod.UPI) {
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = Color.White,
+                    shadowElevation = 2.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(20.dp))
+                ) {
+                    Column(
+                        modifier = Modifier.padding(18.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "Scan & Pay ${BarcodeAndReceiptUtils.formatRupees(summary.finalTotal)}",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = Color(0xFF111827),
+                            fontWeight = FontWeight.Bold
+                        )
+                        if (qrBitmap != null) {
+                            Image(
+                                bitmap = qrBitmap.asImageBitmap(),
+                                contentDescription = "UPI QR code for ${BarcodeAndReceiptUtils.formatRupees(summary.finalTotal)}",
+                                modifier = Modifier.size(196.dp)
+                            )
+                        }
+                        if (upiId.isBlank()) {
+                            TextButton(onClick = onOpenSettings) {
+                                Text("Set your shop UPI ID in Settings for live payouts →")
+                            }
+                        } else {
+                            Text(
+                                text = "UPI ID: $upiId",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color(0xFF4B5563)
+                            )
+                        }
+                    }
+                }
+            }
+
+            Button(
+                onClick = {
+                    val typedNegotiated = negotiateText.toDoubleOrNull()
+                    if (typedNegotiated != null && typedNegotiated >= 0.0 && typedNegotiated != negotiatedTotal) {
+                        onApplyNegotiatedTotal(typedNegotiated)
+                    }
+                    onCompleteBill(customerName, paymentMethod)
+                },
+                enabled = !isBusy && summary.lines.isNotEmpty(),
+                shape = RoundedCornerShape(16.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.secondary,
+                    contentColor = Color.White
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(56.dp)
+                    .testTag("complete_bill_button")
+            ) {
+                Icon(Icons.Rounded.CheckCircle, contentDescription = null, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = if (paymentMethod == PaymentMethod.UPI) {
+                        "Payment Received • Generate Bill (${BarcodeAndReceiptUtils.formatRupees(summary.finalTotal)})"
+                    } else {
+                        "Collect Cash • Generate Bill (${BarcodeAndReceiptUtils.formatRupees(summary.finalTotal)})"
+                    },
+                    style = MaterialTheme.typography.labelLarge
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PaymentModeChip(
+    selected: Boolean,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+        modifier = modifier
+            .border(
+                width = if (selected) 1.5.dp else 1.dp,
+                color = if (selected) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.outline,
+                shape = RoundedCornerShape(14.dp)
+            )
+            .clickable(onClick = onClick)
+    ) {
+        Row(
+            modifier = Modifier.padding(vertical = 14.dp, horizontal = 12.dp),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (selected) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                color = if (selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@kotlin.OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun BillReceiptSheet(
+    bill: Bill,
+    shopProfile: ShopProfile?,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val items = remember(bill) { bill.parsedItems() }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = MaterialTheme.colorScheme.surface
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.CheckCircle,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.secondary
+                    )
+                    Text("Bill Generated", style = MaterialTheme.typography.headlineSmall)
+                }
+                IconButton(onClick = onDismiss, modifier = Modifier.size(48.dp)) {
+                    Icon(Icons.Rounded.Close, contentDescription = "Close receipt")
+                }
+            }
+
+            // Thermal-style Receipt Card
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = Color.White,
+                shadowElevation = 3.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, Color(0xFFE5E7EB), RoundedCornerShape(20.dp))
+            ) {
+                Column(
+                    modifier = Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = shopProfile?.shopName ?: "KiranaFlow Store",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = Color(0xFF111827),
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "Bill #${bill.billNumber} • ${BarcodeAndReceiptUtils.formatDateTime(bill.createdAt?.toDate() ?: Date())}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color(0xFF6B7280)
+                    )
+                    Text(
+                        text = "Customer: ${bill.customerName} • Paid via ${bill.parsedPaymentMethod.label}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color(0xFF374151)
+                    )
+
+                    HorizontalDivider(color = Color(0xFFE5E7EB))
+
+                    items.forEach { item ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = item.name,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = Color(0xFF111827)
+                                )
+                                Text(
+                                    text = item.quantityLabel,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Color(0xFF6B7280)
+                                )
+                            }
+                            Text(
+                                text = BarcodeAndReceiptUtils.formatRupees(item.discountedLineTotal),
+                                style = MaterialTheme.typography.titleSmall,
+                                color = Color(0xFF111827)
+                            )
+                        }
+                    }
+
+                    HorizontalDivider(color = Color(0xFFE5E7EB))
+
+                    if (bill.discountAmount > 0.01) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text("Subtotal", style = MaterialTheme.typography.bodyMedium, color = Color(0xFF4B5563))
+                            Text(BarcodeAndReceiptUtils.formatRupees(bill.subtotal), style = MaterialTheme.typography.bodyMedium, color = Color(0xFF4B5563))
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text("Negotiated Discount", style = MaterialTheme.typography.bodyMedium, color = Color(0xFF0C831F))
+                            Text("-${BarcodeAndReceiptUtils.formatRupees(bill.discountAmount)}", style = MaterialTheme.typography.bodyMedium, color = Color(0xFF0C831F))
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "TOTAL PAID",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = Color(0xFF111827),
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = BarcodeAndReceiptUtils.formatRupees(bill.finalTotal),
+                            style = MaterialTheme.typography.headlineSmall,
+                            color = Color(0xFF0C831F),
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
+
+            // Shopkeeper-only Profit Badge
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.secondaryContainer,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(14.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Your Net Profit on this Bill (Private)",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer
+                    )
+                    Text(
+                        text = BarcodeAndReceiptUtils.formatSignedRupees(bill.netProfit),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = if (bill.netProfit >= 0) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.error,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Button(
+                    onClick = {
+                        BarcodeAndReceiptUtils.shareBillReceipt(context, bill, shopProfile, preferWhatsApp = true)
+                    },
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color(0xFF25D366),
+                        contentColor = Color.White
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(52.dp)
+                        .testTag("share_whatsapp_bill_button")
+                ) {
+                    Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("WhatsApp")
+                }
+
+                OutlinedButton(
+                    onClick = {
+                        BarcodeAndReceiptUtils.printThermalReceipt(context, bill, shopProfile)
+                    },
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(52.dp)
+                        .testTag("print_thermal_bill_button")
+                ) {
+                    Icon(Icons.Rounded.Print, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Print")
+                }
+            }
+
+            OutlinedButton(
+                onClick = {
+                    BarcodeAndReceiptUtils.shareBillReceipt(context, bill, shopProfile, preferWhatsApp = false)
+                },
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+            ) {
+                Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Share via Other Apps")
+            }
+        }
+    }
+}
+
+@kotlin.OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ShopSettingsSheet(
+    profile: ShopProfile?,
+    configuredRepo: String,
+    installedVersion: String,
+    onSave: (shopName: String, ownerName: String, upiId: String, phone: String) -> Unit,
+    onOpenUpdateCenter: () -> Unit,
+    onExportBackup: () -> Unit,
+    onImportBackup: () -> Unit,
+    onSignOut: () -> Unit,
+    onWipeLocalAndSignOut: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    var shopName by remember(profile) { mutableStateOf(profile?.shopName ?: "My Kirana Store") }
+    var ownerName by remember(profile) { mutableStateOf(profile?.ownerName ?: "Shopkeeper") }
+    var upiId by remember(profile) { mutableStateOf(profile?.upiId ?: "") }
+    var phone by remember(profile) { mutableStateOf(profile?.phone ?: "") }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = MaterialTheme.colorScheme.surface
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .imePadding()
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Shop & UPI Settings", style = MaterialTheme.typography.headlineSmall)
+                IconButton(onClick = onDismiss, modifier = Modifier.size(48.dp)) {
+                    Icon(Icons.Rounded.Close, contentDescription = "Close")
+                }
+            }
+
+            OutlinedTextField(
+                value = shopName,
+                onValueChange = { shopName = it },
+                label = { Text("Shop Name") },
+                singleLine = true,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            OutlinedTextField(
+                value = ownerName,
+                onValueChange = { ownerName = it },
+                label = { Text("Owner Name") },
+                singleLine = true,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            OutlinedTextField(
+                value = upiId,
+                onValueChange = { upiId = it },
+                label = { Text("Merchant UPI ID (for QR Checkout)") },
+                placeholder = { Text("e.g. myshop@okicici") },
+                singleLine = true,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            OutlinedTextField(
+                value = phone,
+                onValueChange = { phone = it },
+                label = { Text("Shop Phone Number") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                singleLine = true,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            Button(
+                onClick = {
+                    if (shopName.isNotBlank() && ownerName.isNotBlank()) {
+                        onSave(shopName, ownerName, upiId, phone)
+                        onDismiss()
+                    }
+                },
+                enabled = shopName.isNotBlank() && ownerName.isNotBlank(),
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(52.dp)
+                    .testTag("save_shop_settings_button")
+            ) {
+                Text("Save Settings")
+            }
+
+            // In-App Update System Entry Card
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(
+                        1.dp,
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
+                        RoundedCornerShape(16.dp)
+                    )
+                    .clickable(onClick = onOpenUpdateCenter)
+                    .testTag("settings_open_update_center_card")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.SystemUpdate,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Column {
+                            Text(
+                                text = "In-App Update System (v$installedVersion)",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = if (configuredRepo.isNotBlank()) {
+                                    "Fetching from github.com/$configuredRepo/releases"
+                                } else {
+                                    "Check updates or set your GitHub Release repository"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    Text(
+                        text = "Check →",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+
+            // Local Device Backup & Restore (JSON File) Card
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(
+                        1.dp,
+                        MaterialTheme.colorScheme.secondary.copy(alpha = 0.35f),
+                        RoundedCornerShape(16.dp)
+                    )
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = "Local Shop Backup & Restore (Offline File)",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer
+                    )
+                    Text(
+                        text = "Export your entire local catalog, custom barcodes, bills & profit logs to a portable JSON file on your phone, or restore from a previous backup anytime.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f)
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Button(
+                            onClick = onExportBackup,
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.secondary,
+                                contentColor = Color.White
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(46.dp)
+                                .testTag("export_local_backup_button")
+                        ) {
+                            Icon(Icons.Rounded.CloudDownload, contentDescription = null, modifier = Modifier.size(17.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Export Backup")
+                        }
+                        OutlinedButton(
+                            onClick = onImportBackup,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(46.dp)
+                                .testTag("import_local_backup_button")
+                        ) {
+                            Icon(Icons.Rounded.CloudUpload, contentDescription = null, modifier = Modifier.size(17.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Restore File")
+                        }
+                    }
+                }
+            }
+
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = "Your Google account & UPI ID sync to Firebase. Catalog items, custom barcodes, bills & profit logs stay locally on your device and erase on uninstall.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(12.dp)
+                )
+            }
+
+            OutlinedButton(
+                onClick = onSignOut,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("sign_out_button")
+            ) {
+                Text("Sign Out (Keep Local Items)")
+            }
+
+            OutlinedButton(
+                onClick = onWipeLocalAndSignOut,
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("wipe_local_sign_out_button")
+            ) {
+                Text("Erase Local Device Data & Sign Out")
+            }
+        }
+    }
+}

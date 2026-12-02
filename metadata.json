@@ -1,0 +1,6 @@
+{
+  "name": "KiranaFlow",
+  "description": "Smart quick-billing POS, custom barcode labels, loose-item weighing, UPI QR checkout, and daily profit tracker for shopkeepers.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

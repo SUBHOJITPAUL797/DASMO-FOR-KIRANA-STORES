@@ -1,0 +1,23 @@
+<resources>
+    <string name="app_name">KiranaFlow</string>
+    <string name="tagline_pos">Smart Kirana POS &amp; Profit Ledger</string>
+    <string name="sign_in_google">Sign in with Google</string>
+    <string name="nav_bill">Bill</string>
+    <string name="nav_catalog">Catalog</string>
+    <string name="nav_orders">Bills</string>
+    <string name="nav_profit">Profit</string>
+    <string name="scan_barcode">Scan Barcode</string>
+    <string name="loose_item_title">Weigh or Enter Amount</string>
+    <string name="unit_kg">Kilogram (kg)</string>
+    <string name="unit_gram">Gram (g)</string>
+    <string name="unit_rupees">Rupees (₹)</string>
+    <string name="view_bill">View Bill</string>
+    <string name="negotiate_hint">Enter final settled ₹</string>
+    <string name="pay_upi_qr">Pay via UPI QR</string>
+    <string name="pay_cash">Pay Cash</string>
+    <string name="share_whatsapp">Share on WhatsApp</string>
+    <string name="print_thermal">Print Receipt</string>
+    <string name="print_barcode_label">Print Barcode Label</string>
+    <string name="shop_settings">Shop &amp; UPI Settings</string>
+    <string name="sign_out">Sign Out</string>
+</resources>

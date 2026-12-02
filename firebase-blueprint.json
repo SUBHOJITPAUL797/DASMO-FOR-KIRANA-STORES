@@ -1,0 +1,90 @@
+{
+  "entities": {
+    "ShopProfile": {
+      "title": "ShopProfile",
+      "description": "Authenticated shopkeeper profile and UPI/receipt settings.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the shopkeeper." },
+        "shopName": { "type": "string", "description": "Display name of the shop on receipts and header." },
+        "ownerName": { "type": "string", "description": "Shopkeeper name." },
+        "upiId": { "type": "string", "description": "Merchant UPI VPA for dynamic payment QR codes." },
+        "phone": { "type": "string", "description": "Shop contact phone number printed on receipts." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
+      },
+      "required": ["userId", "shopName", "ownerName", "upiId", "phone", "createdAt", "updatedAt"]
+    },
+    "Product": {
+      "title": "Product",
+      "description": "Shop inventory product (packaged SKU or loose bulk item with custom barcode).",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner shopkeeper UID." },
+        "name": { "type": "string", "description": "Product name." },
+        "category": { "type": "string", "description": "Product category label." },
+        "barcode": { "type": "string", "description": "Packaged EAN/UPC or generated custom Code-128 barcode." },
+        "unitType": { "type": "string", "enum": ["PACK", "LOOSE"], "description": "PACK for per-unit items, LOOSE for weighted kg/g/rupee items." },
+        "sellingPrice": { "type": "number", "description": "Selling price per pack or per kilogram." },
+        "costPrice": { "type": "number", "description": "Purchase cost price per pack or per kilogram for profit tracking." },
+        "stockQty": { "type": "number", "description": "Current stock in packs or kilograms." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
+      },
+      "required": ["userId", "name", "category", "barcode", "unitType", "sellingPrice", "costPrice", "stockQty", "createdAt", "updatedAt"]
+    },
+    "Bill": {
+      "title": "Bill",
+      "description": "Completed customer checkout bill with negotiated discount distribution and net profit.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner shopkeeper UID." },
+        "billNumber": { "type": "string", "description": "Human-readable bill/invoice number." },
+        "customerName": { "type": "string", "description": "Optional customer name or walk-in label." },
+        "paymentMethod": { "type": "string", "enum": ["UPI", "CASH"], "description": "Payment mode used at checkout." },
+        "subtotal": { "type": "number", "description": "Original pre-discount bill subtotal." },
+        "discountAmount": { "type": "number", "description": "Total negotiated discount applied across items." },
+        "finalTotal": { "type": "number", "description": "Final settled amount paid by customer." },
+        "totalCost": { "type": "number", "description": "Total cost of goods sold for this bill." },
+        "netProfit": { "type": "number", "description": "Final total minus total cost." },
+        "itemCount": { "type": "integer", "description": "Number of line items in the bill (1..50)." },
+        "items": { "type": "array", "description": "Bounded snapshot list of billed line items (1..50)." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp when bill was finalized." }
+      },
+      "required": ["userId", "billNumber", "customerName", "paymentMethod", "subtotal", "discountAmount", "finalTotal", "totalCost", "netProfit", "itemCount", "items", "createdAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable cloud-synced activity and audit log entry for bills, inventory, discounts, and session sync.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner shopkeeper UID." },
+        "eventType": { "type": "string", "enum": ["BILL_CREATED", "PRODUCT_CREATED", "PRODUCT_UPDATED", "PRODUCT_DELETED", "DISCOUNT_APPLIED", "PROFILE_UPDATED", "SESSION_SYNC"], "description": "Categorized audit event type." },
+        "title": { "type": "string", "description": "Short summary of the action." },
+        "details": { "type": "string", "description": "Detailed breakdown for investigation." },
+        "amount": { "type": "number", "description": "Associated monetary amount if applicable." },
+        "refId": { "type": "string", "description": "Referenced bill or product identifier." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp when logged." }
+      },
+      "required": ["userId", "eventType", "title", "details", "amount", "refId", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/ShopProfile" },
+      "description": "Shopkeeper profile and UPI/receipt configuration."
+    },
+    "/users/{userId}/products/{productId}": {
+      "schema": { "$ref": "#/entities/Product" },
+      "description": "Shopkeeper product catalog and custom barcode labels."
+    },
+    "/users/{userId}/bills/{billId}": {
+      "schema": { "$ref": "#/entities/Bill" },
+      "description": "Finalized customer bills and profit records."
+    },
+    "/users/{userId}/logs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Immutable activity and audit log entries for shopkeeper investigation."
+    }
+  }
+}

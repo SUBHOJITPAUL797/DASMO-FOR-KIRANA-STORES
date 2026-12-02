@@ -1,0 +1,740 @@
+package com.example
+
+import android.graphics.Color as AndroidColor
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContentTransitionScope
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
+import androidx.compose.material.icons.automirrored.rounded.ReceiptLong
+import androidx.compose.material.icons.outlined.AutoGraph
+import androidx.compose.material.icons.outlined.Inventory2
+import androidx.compose.material.icons.outlined.PointOfSale
+import androidx.compose.material.icons.rounded.AutoGraph
+import androidx.compose.material.icons.rounded.Inventory2
+import androidx.compose.material.icons.rounded.PointOfSale
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import androidx.credentials.CredentialManager
+import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import com.example.data.local.KiranaDatabase
+import com.example.data.model.Bill
+import com.example.data.model.Product
+import com.example.data.model.UiState
+import com.example.data.repository.KiranaRepository
+import com.example.ui.auth.AuthManager
+import com.example.ui.auth.AuthScreen
+import com.example.ui.scanner.BarcodeScannerSheet
+import com.example.ui.screens.BillsHistoryScreen
+import com.example.ui.screens.CatalogScreen
+import com.example.ui.screens.PosBillingScreen
+import com.example.ui.screens.ProfitInsightsScreen
+import com.example.ui.sheets.AppUpdateCenterSheet
+import com.example.ui.sheets.AuditLogsSheet
+import com.example.ui.sheets.BarcodeLabelSheet
+import com.example.ui.sheets.BillReceiptSheet
+import com.example.ui.sheets.CartCheckoutSheet
+import com.example.ui.sheets.CustomQuickItemSheet
+import com.example.ui.sheets.LooseItemWeightSheet
+import com.example.ui.sheets.MultiBarcodePrintSheet
+import com.example.ui.sheets.ProductEditorSheet
+import com.example.ui.sheets.ShopSettingsSheet
+import com.example.ui.theme.KiranaFlowTheme
+import com.example.ui.viewmodel.PosViewModel
+import com.example.ui.viewmodel.ScanResolution
+import com.example.util.AppUpdateCheckState
+import com.example.util.BarcodeAndReceiptUtils
+import com.example.util.GitHubUpdateManager
+import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.auth
+import kotlinx.coroutines.launch
+
+object Routes {
+    const val BILL = "bill"
+    const val CATALOG = "catalog"
+    const val ORDERS = "orders"
+    const val PROFIT = "profit"
+}
+
+private data class NavTab(
+    val route: String,
+    val labelRes: Int,
+    val selectedIcon: ImageVector,
+    val unselectedIcon: ImageVector,
+    val testTag: String
+)
+
+private val navTabs = listOf(
+    NavTab(Routes.BILL, R.string.nav_bill, Icons.Rounded.PointOfSale, Icons.Outlined.PointOfSale, "nav_bill"),
+    NavTab(Routes.CATALOG, R.string.nav_catalog, Icons.Rounded.Inventory2, Icons.Outlined.Inventory2, "nav_catalog"),
+    NavTab(Routes.ORDERS, R.string.nav_orders, Icons.AutoMirrored.Rounded.ReceiptLong, Icons.AutoMirrored.Outlined.ReceiptLong, "nav_orders"),
+    NavTab(Routes.PROFIT, R.string.nav_profit, Icons.Rounded.AutoGraph, Icons.Outlined.AutoGraph, "nav_profit")
+)
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
+        )
+        setContent {
+            KiranaFlowTheme {
+                AppContent()
+            }
+        }
+    }
+}
+
+@Composable
+fun AppContent() {
+    var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
+
+    DisposableEffect(Unit) {
+        val listener = FirebaseAuth.AuthStateListener { auth ->
+            currentUser = auth.currentUser
+        }
+        Firebase.auth.addAuthStateListener(listener)
+        onDispose { Firebase.auth.removeAuthStateListener(listener) }
+    }
+
+    val user = currentUser
+    if (user == null) {
+        AuthScreen(onAuthSuccess = { currentUser = Firebase.auth.currentUser })
+    } else {
+        key(user.uid) {
+            MainPosShell(
+                currentUserId = user.uid,
+                displayName = user.displayName
+            )
+        }
+    }
+}
+
+@Composable
+private fun MainPosShell(
+    currentUserId: String,
+    displayName: String?
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val credentialManager = remember(context) { CredentialManager.create(context) }
+
+    val viewModel: PosViewModel = viewModel(
+        key = currentUserId,
+        factory = viewModelFactory {
+            initializer {
+                val app = checkNotNull(this[APPLICATION_KEY]) {
+                    "APPLICATION_KEY missing from CreationExtras"
+                }
+                val db = KiranaRepository.createConfiguredFirestore(app)
+                val localDao = KiranaDatabase.getInstance(app).kiranaDao()
+                PosViewModel(
+                    repository = KiranaRepository(db = db, localDao = localDao),
+                    currentUserId = currentUserId,
+                    initialDisplayName = displayName
+                )
+            }
+        }
+    )
+
+    val profileState by viewModel.profileState.collectAsStateWithLifecycle()
+    val productsState by viewModel.productsState.collectAsStateWithLifecycle()
+    val billsState by viewModel.billsState.collectAsStateWithLifecycle()
+    val logsState by viewModel.logsState.collectAsStateWithLifecycle()
+    val cartItems by viewModel.cartItems.collectAsStateWithLifecycle()
+    val negotiatedTotal by viewModel.negotiatedTotal.collectAsStateWithLifecycle()
+    val cartSummary by viewModel.cartSummary.collectAsStateWithLifecycle()
+    val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
+    val lastCompletedBill by viewModel.lastCompletedBill.collectAsStateWithLifecycle()
+
+    val snackbarHostState = remember { SnackbarHostState() }
+    LaunchedEffect(viewModel) {
+        viewModel.events.collect { message ->
+            snackbarHostState.showSnackbar(message)
+        }
+    }
+
+    var showScanner by remember { mutableStateOf(false) }
+    var multiScanEnabled by remember { mutableStateOf(true) }
+    var lastScanFeedback by remember { mutableStateOf<String?>(null) }
+    var looseTargetProduct by remember { mutableStateOf<Product?>(null) }
+    var showCustomItemSheet by remember { mutableStateOf(false) }
+    var showAuditLogsSheet by remember { mutableStateOf(false) }
+    var showCheckoutSheet by remember { mutableStateOf(false) }
+    var editingProduct by remember { mutableStateOf<Product?>(null) }
+    var showAddProductSheet by remember { mutableStateOf(false) }
+    var prefilledNewBarcode by remember { mutableStateOf("") }
+    var labelTargetProduct by remember { mutableStateOf<Product?>(null) }
+    var showMultiStickerSheet by remember { mutableStateOf(false) }
+    var multiStickerInitialProductId by remember { mutableStateOf<String?>(null) }
+    var selectedReceiptBill by remember { mutableStateOf<Bill?>(null) }
+    var showSettingsSheet by remember { mutableStateOf(false) }
+    var showUpdateCenterSheet by remember { mutableStateOf(false) }
+
+    var configuredGithubRepo by remember {
+        mutableStateOf(GitHubUpdateManager.getConfiguredRepoSlug(context))
+    }
+    var autoCheckUpdates by remember {
+        mutableStateOf(GitHubUpdateManager.isAutoCheckEnabled(context))
+    }
+    var includePrereleases by remember {
+        mutableStateOf(GitHubUpdateManager.isIncludePrereleases(context))
+    }
+    var lastCheckedLabel by remember {
+        mutableStateOf(GitHubUpdateManager.getLastCheckedLabel(context))
+    }
+    var updateCheckState by remember {
+        mutableStateOf<AppUpdateCheckState>(
+            if (configuredGithubRepo.isBlank()) {
+                AppUpdateCheckState.NeedsRepoSetup(GitHubUpdateManager.currentInstalledVersion())
+            } else {
+                AppUpdateCheckState.Idle
+            }
+        )
+    }
+
+    LaunchedEffect(Unit) {
+        if (configuredGithubRepo.isNotBlank() && autoCheckUpdates) {
+            updateCheckState = AppUpdateCheckState.Checking(configuredGithubRepo)
+            updateCheckState = GitHubUpdateManager.checkForUpdates(context)
+            lastCheckedLabel = GitHubUpdateManager.getLastCheckedLabel(context)
+        }
+    }
+
+    val exportBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) {
+            viewModel.exportBackupToUri(context, uri)
+        }
+    }
+
+    val importBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.importBackupFromUri(context, uri)
+        }
+    }
+
+    val navController = rememberNavController()
+    val backStackEntry by navController.currentBackStackEntryAsState()
+    val currentRoute = backStackEntry?.destination?.route ?: Routes.BILL
+
+    val shopProfile = (profileState as? UiState.Success)?.data
+    val shopName = shopProfile?.shopName ?: "KiranaFlow Store"
+    val allBills = (billsState as? UiState.Success)?.data.orEmpty()
+    val allProducts = (productsState as? UiState.Success)?.data.orEmpty()
+    val logsCount = (logsState as? UiState.Success)?.data?.size ?: 0
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val isExpandedWidth = maxWidth >= 600.dp
+
+        Scaffold(
+            contentWindowInsets = WindowInsets.safeDrawing,
+            snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+            bottomBar = {
+                if (!isExpandedWidth) {
+                    NavigationBar(
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        tonalElevation = 4.dp
+                    ) {
+                        navTabs.forEach { tab ->
+                            val selected = currentRoute == tab.route
+                            NavigationBarItem(
+                                selected = selected,
+                                onClick = {
+                                    navController.navigate(tab.route) {
+                                        popUpTo(navController.graph.findStartDestination().id) {
+                                            saveState = true
+                                        }
+                                        launchSingleTop = true
+                                        restoreState = true
+                                    }
+                                },
+                                icon = {
+                                    Icon(
+                                        imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                        contentDescription = stringResource(tab.labelRes)
+                                    )
+                                },
+                                label = { Text(stringResource(tab.labelRes)) },
+                                colors = NavigationBarItemDefaults.colors(
+                                    selectedIconColor = MaterialTheme.colorScheme.primary,
+                                    selectedTextColor = MaterialTheme.colorScheme.primary,
+                                    indicatorColor = MaterialTheme.colorScheme.primaryContainer
+                                ),
+                                modifier = Modifier.testTag(tab.testTag)
+                            )
+                        }
+                    }
+                }
+            }
+        ) { innerPadding ->
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+            ) {
+                if (isExpandedWidth) {
+                    NavigationRail(
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        modifier = Modifier.fillMaxHeight()
+                    ) {
+                        navTabs.forEach { tab ->
+                            val selected = currentRoute == tab.route
+                            NavigationRailItem(
+                                selected = selected,
+                                onClick = {
+                                    navController.navigate(tab.route) {
+                                        popUpTo(navController.graph.findStartDestination().id) {
+                                            saveState = true
+                                        }
+                                        launchSingleTop = true
+                                        restoreState = true
+                                    }
+                                },
+                                icon = {
+                                    Icon(
+                                        imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                        contentDescription = stringResource(tab.labelRes)
+                                    )
+                                },
+                                label = { Text(stringResource(tab.labelRes)) },
+                                colors = NavigationRailItemDefaults.colors(
+                                    selectedIconColor = MaterialTheme.colorScheme.primary,
+                                    selectedTextColor = MaterialTheme.colorScheme.primary,
+                                    indicatorColor = MaterialTheme.colorScheme.primaryContainer
+                                ),
+                                modifier = Modifier.testTag(tab.testTag)
+                            )
+                        }
+                    }
+                }
+
+                Box(modifier = Modifier.weight(1f)) {
+                    NavHost(
+                        navController = navController,
+                        startDestination = Routes.BILL,
+                        enterTransition = {
+                            fadeIn(animationSpec = tween(220)) + slideIntoContainer(
+                                AnimatedContentTransitionScope.SlideDirection.Start,
+                                animationSpec = tween(220),
+                                initialOffset = { it / 12 }
+                            )
+                        },
+                        exitTransition = {
+                            fadeOut(animationSpec = tween(180))
+                        }
+                    ) {
+                        composable(Routes.BILL) {
+                            PosBillingScreen(
+                                profileState = profileState,
+                                productsState = productsState,
+                                cartItems = cartItems,
+                                cartSummary = cartSummary,
+                                isExpandedWidth = isExpandedWidth,
+                                updateState = updateCheckState,
+                                onOpenScanner = {
+                                    lastScanFeedback = null
+                                    showScanner = true
+                                },
+                                onIncrementPack = { viewModel.incrementPackInCart(it) },
+                                onDecrementPack = { viewModel.decrementPackInCart(it) },
+                                onOpenLooseSheet = { looseTargetProduct = it },
+                                onOpenCustomItem = { showCustomItemSheet = true },
+                                onOpenAuditLogs = { showAuditLogsSheet = true },
+                                onOpenCheckout = { showCheckoutSheet = true },
+                                onOpenSettings = { showSettingsSheet = true },
+                                onOpenAddProduct = {
+                                    prefilledNewBarcode = ""
+                                    editingProduct = null
+                                    showAddProductSheet = true
+                                },
+                                onOpenMultiStickerPrinter = {
+                                    multiStickerInitialProductId = null
+                                    showMultiStickerSheet = true
+                                },
+                                onOpenUpdateCenter = { showUpdateCenterSheet = true },
+                                onSeedStarterCatalog = { viewModel.seedStarterCatalog() }
+                            )
+                        }
+                        composable(Routes.CATALOG) {
+                            CatalogScreen(
+                                productsState = productsState,
+                                onAddProduct = {
+                                    prefilledNewBarcode = ""
+                                    editingProduct = null
+                                    showAddProductSheet = true
+                                },
+                                onEditProduct = { product ->
+                                    editingProduct = product
+                                    showAddProductSheet = true
+                                },
+                                onQuickRestock = { product, deltaQty ->
+                                    viewModel.quickRestockProduct(product, deltaQty)
+                                },
+                                onShowBarcodeLabel = { labelTargetProduct = it },
+                                onOpenMultiStickerPrinter = {
+                                    multiStickerInitialProductId = null
+                                    showMultiStickerSheet = true
+                                },
+                                onDeleteProduct = { viewModel.deleteProduct(it) },
+                                onLoadStarterCatalog = { viewModel.seedStarterCatalog() }
+                            )
+                        }
+                        composable(Routes.ORDERS) {
+                            BillsHistoryScreen(
+                                billsState = billsState,
+                                onSelectBill = { selectedReceiptBill = it }
+                            )
+                        }
+                        composable(Routes.PROFIT) {
+                            ProfitInsightsScreen(
+                                billsState = billsState,
+                                productsState = productsState,
+                                shopProfile = shopProfile,
+                                logsCount = logsCount,
+                                updateState = updateCheckState,
+                                configuredRepo = configuredGithubRepo,
+                                onSelectBill = { selectedReceiptBill = it },
+                                onQuickRestock = { product, deltaQty ->
+                                    viewModel.quickRestockProduct(product, deltaQty)
+                                },
+                                onOpenAuditLogs = { showAuditLogsSheet = true },
+                                onOpenUpdateCenter = { showUpdateCenterSheet = true },
+                                onOpenSettings = { showSettingsSheet = true }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Active Sheets & Modals
+    if (showScanner) {
+        BarcodeScannerSheet(
+            multiScanEnabled = multiScanEnabled,
+            cartItemCount = cartSummary.lines.size,
+            cartTotal = cartSummary.finalTotal,
+            lastScanFeedback = lastScanFeedback,
+            onToggleMultiScan = { multiScanEnabled = it },
+            onBarcodeScanned = { code ->
+                when (val resolution = viewModel.resolveBarcode(code)) {
+                    is ScanResolution.AddedPack -> {
+                        lastScanFeedback = "Added ${resolution.product.name} (${BarcodeAndReceiptUtils.formatRupees(resolution.product.sellingPrice)})"
+                        if (!multiScanEnabled) {
+                            showScanner = false
+                        }
+                    }
+                    is ScanResolution.AddedPrePackedLoose -> {
+                        lastScanFeedback = "Added ${resolution.product.name} (${resolution.weightLabel})"
+                        if (!multiScanEnabled) {
+                            showScanner = false
+                        }
+                    }
+                    is ScanResolution.NeedsLooseWeight -> {
+                        showScanner = false
+                        looseTargetProduct = resolution.product
+                    }
+                    is ScanResolution.UnknownBarcode -> {
+                        showScanner = false
+                        prefilledNewBarcode = resolution.barcode
+                        editingProduct = null
+                        showAddProductSheet = true
+                    }
+                }
+            },
+            onViewBill = {
+                showScanner = false
+                showCheckoutSheet = true
+            },
+            onDismiss = { showScanner = false }
+        )
+    }
+
+    looseTargetProduct?.let { product ->
+        val existingLoose = remember(cartItems, product.id) {
+            cartItems.firstOrNull { it.product.id == product.id }
+        }
+        LooseItemWeightSheet(
+            product = product,
+            existingCartItem = existingLoose,
+            onAddLooseItem = { mode, value, replaceExisting ->
+                viewModel.addLooseItemToCart(
+                    product = product,
+                    mode = mode,
+                    rawValue = value,
+                    replaceExisting = replaceExisting
+                )
+                looseTargetProduct = null
+            },
+            onDismiss = { looseTargetProduct = null }
+        )
+    }
+
+    if (showCustomItemSheet) {
+        CustomQuickItemSheet(
+            onAddCustomItem = { name, sell, cost ->
+                viewModel.addCustomCounterItem(name, sell, cost)
+            },
+            onDismiss = { showCustomItemSheet = false }
+        )
+    }
+
+    if (showAuditLogsSheet) {
+        AuditLogsSheet(
+            logsState = logsState,
+            bills = allBills,
+            products = allProducts,
+            shopProfile = shopProfile,
+            onDismiss = { showAuditLogsSheet = false }
+        )
+    }
+
+    if (showCheckoutSheet && cartSummary.lines.isNotEmpty()) {
+        CartCheckoutSheet(
+            summary = cartSummary,
+            shopProfile = shopProfile,
+            negotiatedTotal = negotiatedTotal,
+            isBusy = isBusy,
+            onIncrementPack = { viewModel.incrementPackInCart(it) },
+            onDecrementPack = { viewModel.decrementPackInCart(it) },
+            onRemoveLine = { viewModel.removeCartLine(it) },
+            onClearCart = {
+                viewModel.clearCart()
+                showCheckoutSheet = false
+            },
+            onApplyNegotiatedTotal = { viewModel.applyNegotiatedTotal(it) },
+            onOpenSettings = { showSettingsSheet = true },
+            onCompleteBill = { customerName, paymentMethod ->
+                showCheckoutSheet = false
+                viewModel.completeCheckout(customerName, paymentMethod)
+            },
+            onDismiss = { showCheckoutSheet = false }
+        )
+    }
+
+    val activeReceipt = lastCompletedBill ?: selectedReceiptBill
+    if (activeReceipt != null) {
+        BillReceiptSheet(
+            bill = activeReceipt,
+            shopProfile = shopProfile,
+            onDismiss = {
+                viewModel.dismissCompletedBill()
+                selectedReceiptBill = null
+            }
+        )
+    }
+
+    if (showAddProductSheet) {
+        ProductEditorSheet(
+            existingProduct = editingProduct,
+            prefilledBarcode = prefilledNewBarcode,
+            onSave = { name, category, barcode, unitType, sp, cp, stock ->
+                viewModel.saveProduct(
+                    productId = editingProduct?.id,
+                    name = name,
+                    category = category,
+                    barcode = barcode,
+                    unitType = unitType,
+                    sellingPrice = sp,
+                    costPrice = cp,
+                    stockQty = stock,
+                    onSaved = {
+                        showAddProductSheet = false
+                        editingProduct = null
+                        prefilledNewBarcode = ""
+                    }
+                )
+            },
+            onDismiss = {
+                showAddProductSheet = false
+                editingProduct = null
+                prefilledNewBarcode = ""
+            }
+        )
+    }
+
+    labelTargetProduct?.let { product ->
+        BarcodeLabelSheet(
+            product = product,
+            shopName = shopName,
+            onOpenMultiPrint = {
+                labelTargetProduct = null
+                multiStickerInitialProductId = product.id
+                showMultiStickerSheet = true
+            },
+            onPrinted = { selections ->
+                viewModel.recordStickerPrintLog(selections)
+            },
+            onDismiss = { labelTargetProduct = null }
+        )
+    }
+
+    if (showMultiStickerSheet) {
+        MultiBarcodePrintSheet(
+            products = allProducts,
+            shopName = shopName,
+            initialProductId = multiStickerInitialProductId,
+            onPrinted = { selections ->
+                viewModel.recordStickerPrintLog(selections)
+            },
+            onDismiss = {
+                showMultiStickerSheet = false
+                multiStickerInitialProductId = null
+            }
+        )
+    }
+
+    if (showSettingsSheet) {
+        ShopSettingsSheet(
+            profile = shopProfile,
+            configuredRepo = configuredGithubRepo,
+            installedVersion = GitHubUpdateManager.currentInstalledVersion(),
+            onSave = { sName, owner, upi, phone ->
+                viewModel.updateShopProfile(sName, owner, upi, phone)
+            },
+            onOpenUpdateCenter = {
+                showSettingsSheet = false
+                showUpdateCenterSheet = true
+            },
+            onExportBackup = {
+                exportBackupLauncher.launch("kiranaflow_backup_${System.currentTimeMillis()}.json")
+            },
+            onImportBackup = {
+                importBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+            },
+            onSignOut = {
+                showSettingsSheet = false
+                AuthManager.signOut(
+                    credentialManager = credentialManager,
+                    scope = scope,
+                    onBeforeSignOut = {
+                        KiranaRepository.clearLocalDeviceData(
+                            context = context,
+                            wipeRoomRecords = false
+                        )
+                    }
+                )
+            },
+            onWipeLocalAndSignOut = {
+                showSettingsSheet = false
+                AuthManager.signOut(
+                    credentialManager = credentialManager,
+                    scope = scope,
+                    onBeforeSignOut = {
+                        KiranaRepository.clearLocalDeviceData(
+                            context = context,
+                            localDao = KiranaDatabase.getInstance(context).kiranaDao(),
+                            userId = currentUserId,
+                            wipeRoomRecords = true
+                        )
+                    }
+                )
+            },
+            onDismiss = { showSettingsSheet = false }
+        )
+    }
+
+    if (showUpdateCenterSheet) {
+        AppUpdateCenterSheet(
+            updateState = updateCheckState,
+            configuredRepo = configuredGithubRepo,
+            autoCheckOnStartup = autoCheckUpdates,
+            includePrereleases = includePrereleases,
+            lastCheckedLabel = lastCheckedLabel,
+            onSaveAndCheck = { rawRepo, autoCheck, includePre ->
+                val savedSlug = GitHubUpdateManager.saveRepoConfiguration(
+                    context = context,
+                    rawRepoInput = rawRepo,
+                    autoCheckOnStartup = autoCheck,
+                    includePrereleases = includePre
+                )
+                configuredGithubRepo = savedSlug
+                autoCheckUpdates = autoCheck
+                includePrereleases = includePre
+
+                if (savedSlug.isNotBlank() && GitHubUpdateManager.isValidRepoSlug(savedSlug)) {
+                    scope.launch {
+                        updateCheckState = AppUpdateCheckState.Checking(savedSlug)
+                        updateCheckState = GitHubUpdateManager.checkForUpdates(
+                            context = context,
+                            overrideRepoInput = savedSlug,
+                            includePrereleasesOverride = includePre
+                        )
+                        lastCheckedLabel = GitHubUpdateManager.getLastCheckedLabel(context)
+                    }
+                } else {
+                    updateCheckState = AppUpdateCheckState.NeedsRepoSetup(
+                        currentVersion = GitHubUpdateManager.currentInstalledVersion()
+                    )
+                }
+            },
+            onTriggerPreviewRelease = { rawRepo ->
+                val slug = GitHubUpdateManager.normalizeRepoSlug(rawRepo).ifBlank { "your-org/kiranaflow-pos" }
+                val sampleRelease = GitHubUpdateManager.buildSampleReleasePreview(slug)
+                updateCheckState = AppUpdateCheckState.UpdateAvailable(
+                    currentVersion = GitHubUpdateManager.currentInstalledVersion(),
+                    latestRelease = sampleRelease,
+                    repoSlug = slug,
+                    checkedAtLabel = "Live Preview"
+                )
+            },
+            onDismiss = { showUpdateCenterSheet = false }
+        )
+    }
+}

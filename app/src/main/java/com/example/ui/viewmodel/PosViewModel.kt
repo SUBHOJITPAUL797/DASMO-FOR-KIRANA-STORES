@@ -1,0 +1,477 @@
+package com.example.ui.viewmodel
+
+import android.util.Log
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.data.model.AuditLog
+import com.example.data.model.Bill
+import com.example.data.model.CartItem
+import com.example.data.model.CartSummary
+import com.example.data.model.LooseEntryMode
+import com.example.data.model.PaymentMethod
+import com.example.data.model.Product
+import com.example.data.model.ProductUnitType
+import com.example.data.model.ShopProfile
+import com.example.data.model.StickerPrintSelection
+import com.example.data.model.UiState
+import com.example.data.repository.KiranaRepository
+import com.example.util.BarcodeAndReceiptUtils
+import com.google.firebase.firestore.FirebaseFirestoreException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import java.util.Locale
+
+sealed interface ScanResolution {
+    data class AddedPack(val product: Product) : ScanResolution
+    data class AddedPrePackedLoose(
+        val product: Product,
+        val weightKg: Double,
+        val weightLabel: String
+    ) : ScanResolution
+    data class NeedsLooseWeight(val product: Product) : ScanResolution
+    data class UnknownBarcode(val barcode: String) : ScanResolution
+}
+
+class PosViewModel(
+    private val repository: KiranaRepository,
+    private val currentUserId: String,
+    initialDisplayName: String?
+) : ViewModel() {
+
+    val profileState: StateFlow<UiState<ShopProfile?>> = repository.observeProfile(currentUserId)
+        .map<ShopProfile?, UiState<ShopProfile?>> { UiState.Success(it) }
+        .catch { error ->
+            val firestoreError = generateSequence(error) { it.cause }
+                .filterIsInstance<FirebaseFirestoreException>()
+                .firstOrNull()
+            if (firestoreError == null && error is CancellationException) throw error
+            val rootError = firestoreError ?: error
+            Log.w(TAG, "Error observing profile", rootError)
+            emit(UiState.Error(rootError.message ?: "Failed to load shop profile"))
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = UiState.Loading
+        )
+
+    val productsState: StateFlow<UiState<List<Product>>> = repository.observeProducts(currentUserId)
+        .map<List<Product>, UiState<List<Product>>> { UiState.Success(it) }
+        .catch { error ->
+            if (error is CancellationException) throw error
+            Log.w(TAG, "Error observing local products", error)
+            emit(UiState.Error(error.message ?: "Failed to load catalog"))
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = UiState.Loading
+        )
+
+    val billsState: StateFlow<UiState<List<Bill>>> = repository.observeBills(currentUserId)
+        .map<List<Bill>, UiState<List<Bill>>> { UiState.Success(it) }
+        .catch { error ->
+            if (error is CancellationException) throw error
+            Log.w(TAG, "Error observing local bills", error)
+            emit(UiState.Error(error.message ?: "Failed to load bills"))
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = UiState.Loading
+        )
+
+    val logsState: StateFlow<UiState<List<AuditLog>>> = repository.observeLogs(currentUserId)
+        .map<List<AuditLog>, UiState<List<AuditLog>>> { UiState.Success(it) }
+        .catch { error ->
+            if (error is CancellationException) throw error
+            Log.w(TAG, "Error observing local logs", error)
+            emit(UiState.Error(error.message ?: "Failed to load audit logs"))
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = UiState.Loading
+        )
+
+    private val _cartItems = MutableStateFlow<List<CartItem>>(emptyList())
+    val cartItems: StateFlow<List<CartItem>> = _cartItems.asStateFlow()
+
+    private val _negotiatedTotal = MutableStateFlow<Double?>(null)
+    val negotiatedTotal: StateFlow<Double?> = _negotiatedTotal.asStateFlow()
+
+    val cartSummary: StateFlow<CartSummary> = combine(_cartItems, _negotiatedTotal) { items, negotiated ->
+        KiranaRepository.computeCartSummary(items, negotiated)
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+        initialValue = KiranaRepository.computeCartSummary(emptyList(), null)
+    )
+
+    private val _isBusy = MutableStateFlow(false)
+    val isBusy: StateFlow<Boolean> = _isBusy.asStateFlow()
+
+    private val _lastCompletedBill = MutableStateFlow<Bill?>(null)
+    val lastCompletedBill: StateFlow<Bill?> = _lastCompletedBill.asStateFlow()
+
+    private val _events = MutableSharedFlow<String>()
+    val events = _events.asSharedFlow()
+
+    init {
+        viewModelScope.launch {
+            repository.ensureProfileInitialized(currentUserId, initialDisplayName)
+        }
+    }
+
+    fun resolveBarcode(rawBarcode: String): ScanResolution {
+        val parsed = BarcodeAndReceiptUtils.parseEncodedBarcode(rawBarcode)
+        val products = (productsState.value as? UiState.Success)?.data.orEmpty()
+        val matched = products.firstOrNull { it.barcode.equals(parsed.baseBarcode, ignoreCase = true) }
+            ?: products.firstOrNull { it.barcode.equals(rawBarcode.trim(), ignoreCase = true) }
+
+        return when {
+            matched == null -> ScanResolution.UnknownBarcode(parsed.baseBarcode)
+            matched.parsedUnitType == ProductUnitType.PACK -> {
+                incrementPackInCart(matched)
+                ScanResolution.AddedPack(matched)
+            }
+            parsed.encodedWeightKg != null && parsed.encodedWeightKg > 0.0 -> {
+                addLooseItemToCart(
+                    product = matched,
+                    mode = LooseEntryMode.KILOGRAM,
+                    rawValue = parsed.encodedWeightKg,
+                    replaceExisting = false
+                )
+                ScanResolution.AddedPrePackedLoose(
+                    product = matched,
+                    weightKg = parsed.encodedWeightKg,
+                    weightLabel = formatWeightLabel(parsed.encodedWeightKg)
+                )
+            }
+            else -> ScanResolution.NeedsLooseWeight(matched)
+        }
+    }
+
+    fun incrementPackInCart(product: Product) {
+        _cartItems.update { current ->
+            val existingIdx = current.indexOfFirst {
+                it.product.id == product.id && it.product.parsedUnitType == ProductUnitType.PACK
+            }
+            if (existingIdx >= 0) {
+                current.mapIndexed { idx, item ->
+                    if (idx == existingIdx) {
+                        val nextQty = item.quantityUnits + 1.0
+                        val countInt = nextQty.toInt()
+                        item.copy(
+                            quantityUnits = nextQty,
+                            quantityLabel = "$countInt ${if (countInt == 1) "pack" else "packs"}"
+                        )
+                    } else item
+                }
+            } else {
+                current + CartItem(
+                    cartKey = "pack_${product.id}",
+                    product = product,
+                    quantityUnits = 1.0,
+                    quantityLabel = "1 pack"
+                )
+            }
+        }
+    }
+
+    fun decrementPackInCart(productId: String) {
+        _cartItems.update { current ->
+            current.mapNotNull { item ->
+                if (item.product.id == productId && item.product.parsedUnitType == ProductUnitType.PACK) {
+                    val nextQty = item.quantityUnits - 1.0
+                    if (nextQty <= 0.0) null
+                    else {
+                        val countInt = nextQty.toInt()
+                        item.copy(
+                            quantityUnits = nextQty,
+                            quantityLabel = "$countInt ${if (countInt == 1) "pack" else "packs"}"
+                        )
+                    }
+                } else item
+            }
+        }
+        if (_cartItems.value.isEmpty()) _negotiatedTotal.value = null
+    }
+
+    fun addLooseItemToCart(
+        product: Product,
+        mode: LooseEntryMode,
+        rawValue: Double,
+        replaceExisting: Boolean = false
+    ) {
+        if (rawValue <= 0.0 || (product.sellingPrice <= 0.0 && mode == LooseEntryMode.RUPEES)) return
+
+        val weightKg: Double = when (mode) {
+            LooseEntryMode.KILOGRAM -> rawValue
+            LooseEntryMode.GRAM -> rawValue / 1000.0
+            LooseEntryMode.RUPEES -> rawValue / product.sellingPrice
+        }
+        if (weightKg <= 0.0) return
+
+        _cartItems.update { current ->
+            val existingIdx = current.indexOfFirst { it.product.id == product.id }
+            if (existingIdx >= 0) {
+                current.mapIndexed { idx, item ->
+                    if (idx == existingIdx) {
+                        val combinedKg = if (replaceExisting) weightKg else item.quantityUnits + weightKg
+                        item.copy(
+                            quantityUnits = combinedKg,
+                            quantityLabel = formatWeightLabel(combinedKg)
+                        )
+                    } else item
+                }
+            } else {
+                current + CartItem(
+                    cartKey = "loose_${product.id}_${System.nanoTime()}",
+                    product = product,
+                    quantityUnits = weightKg,
+                    quantityLabel = formatWeightLabel(weightKg)
+                )
+            }
+        }
+    }
+
+    fun addCustomCounterItem(name: String, sellingPrice: Double, costPrice: Double) {
+        val cleanName = name.trim().ifBlank { "Custom Counter Item" }.take(80)
+        if (sellingPrice <= 0.0) return
+        val customId = "custom_${System.nanoTime()}"
+        val pseudoProduct = Product(
+            id = customId,
+            userId = currentUserId,
+            name = cleanName,
+            category = "Custom",
+            barcode = "COUNTER",
+            unitType = ProductUnitType.PACK.name,
+            sellingPrice = KiranaRepository.roundTwo(sellingPrice),
+            costPrice = KiranaRepository.roundTwo(costPrice.coerceAtLeast(0.0)),
+            stockQty = 1.0
+        )
+        _cartItems.update { current ->
+            current + CartItem(
+                cartKey = customId,
+                product = pseudoProduct,
+                quantityUnits = 1.0,
+                quantityLabel = "1 item"
+            )
+        }
+        viewModelScope.launch {
+            _events.emit("Added $cleanName to bill")
+        }
+    }
+
+    private fun formatWeightLabel(weightKg: Double): String {
+        val grams = (weightKg * 1000.0).toInt()
+        return if (weightKg >= 1.0) {
+            String.format(Locale.US, "%.2f kg (%dg)", weightKg, grams)
+        } else {
+            "${grams}g"
+        }
+    }
+
+    fun removeCartLine(cartKey: String) {
+        _cartItems.update { list -> list.filterNot { it.cartKey == cartKey } }
+        if (_cartItems.value.isEmpty()) _negotiatedTotal.value = null
+    }
+
+    fun clearCart() {
+        _cartItems.value = emptyList()
+        _negotiatedTotal.value = null
+    }
+
+    fun applyNegotiatedTotal(finalAmount: Double?) {
+        _negotiatedTotal.value = finalAmount?.takeIf { it >= 0.0 }
+    }
+
+    fun completeCheckout(
+        customerName: String,
+        paymentMethod: PaymentMethod
+    ) {
+        val summary = cartSummary.value
+        if (summary.lines.isEmpty()) return
+
+        viewModelScope.launch {
+            _isBusy.value = true
+            val billCount = (billsState.value as? UiState.Success)?.data?.size ?: 0
+            val billNumber = "KF-${1001 + billCount}"
+            val result = repository.finalizeBill(
+                userId = currentUserId,
+                billNumber = billNumber,
+                customerName = customerName,
+                paymentMethod = paymentMethod,
+                summary = summary
+            )
+            _isBusy.value = false
+            result.onSuccess { bill ->
+                clearCart()
+                _lastCompletedBill.value = bill
+                _events.emit("Bill #${bill.billNumber} saved locally!")
+            }.onFailure { err ->
+                _events.emit(err.localizedMessage ?: "Failed to save bill")
+            }
+        }
+    }
+
+    fun dismissCompletedBill() {
+        _lastCompletedBill.value = null
+    }
+
+    fun saveProduct(
+        productId: String?,
+        name: String,
+        category: String,
+        barcode: String,
+        unitType: ProductUnitType,
+        sellingPrice: Double,
+        costPrice: Double,
+        stockQty: Double,
+        onSaved: (() -> Unit)? = null
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val result = repository.saveProduct(
+                userId = currentUserId,
+                productId = productId,
+                name = name,
+                category = category,
+                barcode = barcode,
+                unitType = unitType,
+                sellingPrice = sellingPrice,
+                costPrice = costPrice,
+                stockQty = stockQty
+            )
+            _isBusy.value = false
+            result.onSuccess {
+                _events.emit(if (productId == null) "Product saved to device" else "Product updated")
+                onSaved?.invoke()
+            }.onFailure { err ->
+                _events.emit(err.localizedMessage ?: "Could not save product")
+            }
+        }
+    }
+
+    fun deleteProduct(product: Product) {
+        viewModelScope.launch {
+            val result = repository.deleteProduct(currentUserId, product)
+            result.onSuccess {
+                _events.emit("Deleted ${product.name}")
+            }.onFailure { err ->
+                _events.emit(err.localizedMessage ?: "Delete failed")
+            }
+        }
+    }
+
+    fun seedStarterCatalog() {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val result = repository.seedStarterCatalog(currentUserId)
+            _isBusy.value = false
+            result.onSuccess {
+                _events.emit("8 Kirana items (incl. Potatoes & Onions) added!")
+            }.onFailure { err ->
+                _events.emit(err.localizedMessage ?: "Failed to load starter catalog")
+            }
+        }
+    }
+
+    fun recordStickerPrintLog(selections: List<StickerPrintSelection>) {
+        viewModelScope.launch {
+            repository.recordStickerPrintEvent(currentUserId, selections)
+        }
+    }
+
+    fun updateShopProfile(shopName: String, ownerName: String, upiId: String, phone: String) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val result = repository.updateProfile(currentUserId, shopName, ownerName, upiId, phone)
+            _isBusy.value = false
+            result.onSuccess {
+                _events.emit("Shop & UPI settings saved")
+            }.onFailure { err ->
+                _events.emit(err.localizedMessage ?: "Failed to save settings")
+            }
+        }
+    }
+
+    fun quickRestockProduct(product: Product, deltaQty: Double) {
+        viewModelScope.launch {
+            val result = repository.quickStockReplenish(currentUserId, product, deltaQty)
+            result.onSuccess { nextStock ->
+                val unit = if (product.parsedUnitType == ProductUnitType.LOOSE) "kg" else "packs"
+                _events.emit("${product.name} restocked to $nextStock $unit")
+            }.onFailure { err ->
+                _events.emit(err.localizedMessage ?: "Could not update stock")
+            }
+        }
+    }
+
+    fun exportBackupToUri(context: android.content.Context, targetUri: android.net.Uri) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val exported = repository.exportLocalBackupJson(currentUserId)
+            exported.onSuccess { jsonStr ->
+                val writeResult = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    runCatching {
+                        context.contentResolver.openOutputStream(targetUri)?.bufferedWriter()?.use {
+                            it.write(jsonStr)
+                        } ?: error("Could not open backup destination")
+                    }
+                }
+                _isBusy.value = false
+                writeResult.onSuccess {
+                    _events.emit("Local shop backup exported to JSON!")
+                }.onFailure { err ->
+                    _events.emit("Backup write failed: ${err.localizedMessage}")
+                }
+            }.onFailure { err ->
+                _isBusy.value = false
+                _events.emit("Backup failed: ${err.localizedMessage}")
+            }
+        }
+    }
+
+    fun importBackupFromUri(context: android.content.Context, sourceUri: android.net.Uri) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val readResult = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching {
+                    context.contentResolver.openInputStream(sourceUri)?.bufferedReader()?.use {
+                        it.readText()
+                    } ?: error("Could not read selected backup file")
+                }
+            }
+            readResult.onSuccess { rawJson ->
+                val importRes = repository.importLocalBackupJson(currentUserId, rawJson)
+                _isBusy.value = false
+                importRes.onSuccess { msg ->
+                    _events.emit(msg)
+                }.onFailure { err ->
+                    _events.emit("Invalid backup file: ${err.localizedMessage}")
+                }
+            }.onFailure { err ->
+                _isBusy.value = false
+                _events.emit("Restore failed: ${err.localizedMessage}")
+            }
+        }
+    }
+
+    private companion object {
+        const val TAG = "PosViewModel"
+        const val STOP_TIMEOUT_MILLIS = 5000L
+    }
+}
