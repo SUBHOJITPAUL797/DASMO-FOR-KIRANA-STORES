@@ -1,7 +1,7 @@
 {
   "firestore": [
     {
-      "database": "ai-studio-android-swiftcar-e80cc1d6-35bd-4937-88aa-9d512fc5a49d",
+      "database": "(default)",
       "rules": "firestore.rules"
     }
   ],
@@ -12,6 +12,14 @@
     },
     "ui": {
       "enabled": false
+    }
+  },
+  "auth": {
+    "providers": {
+      "googleSignIn": {
+        "oAuthBrandDisplayName": "KiranaFlow",
+        "supportEmail": "subhojitpaul26042004@gmail.com"
+      }
     }
   }
 }
