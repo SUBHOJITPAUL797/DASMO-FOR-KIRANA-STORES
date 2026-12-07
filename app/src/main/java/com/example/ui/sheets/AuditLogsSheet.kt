@@ -315,6 +315,11 @@ private fun AuditLogRow(log: AuditLog) {
             MaterialTheme.colorScheme.secondary,
             MaterialTheme.colorScheme.secondaryContainer
         )
+        AuditEventType.UDHAAR_SETTLED -> Triple(
+            Icons.AutoMirrored.Rounded.ReceiptLong,
+            MaterialTheme.colorScheme.secondary,
+            MaterialTheme.colorScheme.secondaryContainer
+        )
         AuditEventType.DISCOUNT_APPLIED -> Triple(
             Icons.Rounded.LocalOffer,
             MaterialTheme.colorScheme.primary,

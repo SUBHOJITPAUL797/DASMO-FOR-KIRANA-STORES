@@ -150,8 +150,16 @@ object BarcodeAndReceiptUtils {
             sb.appendLine("Subtotal: ${formatRupees(bill.subtotal)}")
             sb.appendLine("Discount Saved: -${formatRupees(bill.discountAmount)}")
         }
-        sb.appendLine("*Final Paid (${bill.parsedPaymentMethod.label}): ${formatRupees(bill.finalTotal)}*")
-        sb.appendLine("Thank you for shopping with us!")
+        if (bill.parsedPaymentMethod == PaymentMethod.UDHAAR) {
+            sb.appendLine("*TOTAL DUE (UDHAAR / KHATA): ${formatRupees(bill.finalTotal)}*")
+            if (!shop?.upiId.isNullOrBlank()) {
+                sb.appendLine("Pay easily via UPI ID: *${shop.upiId}*")
+            }
+            sb.appendLine("Kindly settle at your convenience. Thank you!")
+        } else {
+            sb.appendLine("*Final Paid (${bill.parsedPaymentMethod.label}): ${formatRupees(bill.finalTotal)}*")
+            sb.appendLine("Thank you for shopping with us!")
+        }
         return sb.toString()
     }
 

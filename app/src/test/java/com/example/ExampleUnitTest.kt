@@ -158,5 +158,28 @@ class ExampleUnitTest {
         assertEquals(3, customSize.safeColumns)
         assertTrue(customSize.stickersPerPage >= 6)
     }
+
+    @Test
+    fun parkedCartTicket_and_udhaarPaymentMethod_workCorrectly() {
+        assertEquals(com.example.data.model.PaymentMethod.UDHAAR, com.example.data.model.PaymentMethod.fromRaw("UDHAAR"))
+        assertEquals(AuditEventType.UDHAAR_SETTLED, AuditEventType.fromRaw("UDHAAR_SETTLED"))
+
+        val potato = Product(
+            id = "p_potato",
+            name = "Potatoes (Aloo)",
+            unitType = ProductUnitType.LOOSE.name,
+            sellingPrice = 40.0,
+            costPrice = 30.0
+        )
+        val ticket = com.example.data.model.ParkedCartTicket(
+            id = "parked_1",
+            customerLabel = "Ramesh Sharma",
+            items = listOf(CartItem("c1", potato, 1.5, "1.50 kg")),
+            negotiatedTotal = 55.0,
+            parkedAtMillis = 1000L
+        )
+        assertEquals(60.0, ticket.items.sumOf { it.lineSubtotal }, 0.01)
+        assertEquals(55.0, ticket.totalAmount, 0.01)
+    }
 }
 

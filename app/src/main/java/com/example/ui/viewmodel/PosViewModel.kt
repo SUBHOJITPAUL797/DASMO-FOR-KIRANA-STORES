@@ -8,6 +8,7 @@ import com.example.data.model.Bill
 import com.example.data.model.CartItem
 import com.example.data.model.CartSummary
 import com.example.data.model.LooseEntryMode
+import com.example.data.model.ParkedCartTicket
 import com.example.data.model.PaymentMethod
 import com.example.data.model.Product
 import com.example.data.model.ProductUnitType
@@ -110,6 +111,9 @@ class PosViewModel(
 
     private val _negotiatedTotal = MutableStateFlow<Double?>(null)
     val negotiatedTotal: StateFlow<Double?> = _negotiatedTotal.asStateFlow()
+
+    private val _parkedCarts = MutableStateFlow<List<ParkedCartTicket>>(emptyList())
+    val parkedCarts: StateFlow<List<ParkedCartTicket>> = _parkedCarts.asStateFlow()
 
     val cartSummary: StateFlow<CartSummary> = combine(_cartItems, _negotiatedTotal) { items, negotiated ->
         KiranaRepository.computeCartSummary(items, negotiated)
@@ -296,6 +300,63 @@ class PosViewModel(
 
     fun applyNegotiatedTotal(finalAmount: Double?) {
         _negotiatedTotal.value = finalAmount?.takeIf { it >= 0.0 }
+    }
+
+    fun parkCurrentCart(customerLabel: String = "") {
+        val currentItems = _cartItems.value
+        if (currentItems.isEmpty()) return
+        val ticketNumber = _parkedCarts.value.size + 1
+        val label = customerLabel.trim().ifBlank { "Hold Bill #$ticketNumber" }
+        val ticket = ParkedCartTicket(
+            id = "park_${System.nanoTime()}",
+            customerLabel = label,
+            items = currentItems,
+            negotiatedTotal = _negotiatedTotal.value,
+            parkedAtMillis = System.currentTimeMillis()
+        )
+        _parkedCarts.update { listOf(ticket) + it }
+        clearCart()
+        viewModelScope.launch {
+            _events.emit("Bill parked under '$label' — counter ready for next customer!")
+        }
+    }
+
+    fun resumeParkedCart(ticketId: String) {
+        val target = _parkedCarts.value.firstOrNull { it.id == ticketId } ?: return
+        val activeItems = _cartItems.value
+        if (activeItems.isNotEmpty()) {
+            // Auto-park currently active cart so no items are lost
+            val autoTicket = ParkedCartTicket(
+                id = "park_${System.nanoTime()}",
+                customerLabel = "Previous Counter Bill",
+                items = activeItems,
+                negotiatedTotal = _negotiatedTotal.value,
+                parkedAtMillis = System.currentTimeMillis()
+            )
+            _parkedCarts.update { list -> listOf(autoTicket) + list.filterNot { it.id == ticketId } }
+        } else {
+            _parkedCarts.update { list -> list.filterNot { it.id == ticketId } }
+        }
+        _cartItems.value = target.items
+        _negotiatedTotal.value = target.negotiatedTotal
+        viewModelScope.launch {
+            _events.emit("Resumed ${target.customerLabel} (${target.items.size} items)")
+        }
+    }
+
+    fun discardParkedCart(ticketId: String) {
+        _parkedCarts.update { list -> list.filterNot { it.id == ticketId } }
+    }
+
+    fun settleUdhaarBill(bill: Bill, settledVia: PaymentMethod) {
+        viewModelScope.launch {
+            val result = repository.settleUdhaarBill(currentUserId, bill, settledVia)
+            result.onSuccess {
+                _events.emit("Khata #${bill.billNumber} settled via ${settledVia.label}!")
+            }.onFailure { err ->
+                _events.emit(err.localizedMessage ?: "Failed to settle Udhaar bill")
+            }
+        }
     }
 
     fun completeCheckout(

@@ -24,6 +24,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
@@ -31,6 +32,7 @@ import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.LocalOffer
+import androidx.compose.material.icons.rounded.PauseCircleOutline
 import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material.icons.rounded.Print
 import androidx.compose.material.icons.rounded.QrCode2
@@ -90,6 +92,7 @@ fun CartCheckoutSheet(
     onDecrementPack: (String) -> Unit,
     onRemoveLine: (String) -> Unit,
     onClearCart: () -> Unit,
+    onParkCart: (String) -> Unit,
     onApplyNegotiatedTotal: (Double?) -> Unit,
     onOpenSettings: () -> Unit,
     onCompleteBill: (customerName: String, paymentMethod: PaymentMethod) -> Unit,
@@ -102,6 +105,7 @@ fun CartCheckoutSheet(
     }
     var customerName by remember { mutableStateOf("") }
     var paymentMethod by remember { mutableStateOf(PaymentMethod.UPI) }
+    var cashReceivedText by remember { mutableStateOf("") }
 
     val roundOffOptions = remember(summary.subtotal) {
         val base = summary.subtotal
@@ -162,6 +166,19 @@ fun CartCheckoutSheet(
                     )
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(
+                        onClick = { onParkCart(customerName) },
+                        modifier = Modifier.testTag("checkout_park_cart_button")
+                    ) {
+                        Icon(
+                            Icons.Rounded.PauseCircleOutline,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text("Hold", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                    }
                     TextButton(
                         onClick = onClearCart,
                         modifier = Modifier.testTag("clear_cart_button")
@@ -381,22 +398,37 @@ fun CartCheckoutSheet(
             OutlinedTextField(
                 value = customerName,
                 onValueChange = { customerName = it },
-                label = { Text("Customer Name (Optional)") },
-                placeholder = { Text("Walk-in Customer") },
+                label = {
+                    Text(
+                        if (paymentMethod == PaymentMethod.UDHAAR) {
+                            "Customer Name / Mobile (For Khata Ledger)"
+                        } else {
+                            "Customer Name (Optional)"
+                        }
+                    )
+                },
+                placeholder = {
+                    Text(
+                        if (paymentMethod == PaymentMethod.UDHAAR) "e.g. Ramesh Bhai - 98765..."
+                        else "Walk-in Customer"
+                    )
+                },
                 singleLine = true,
                 shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("checkout_customer_name_input")
             )
 
-            // Payment Method Selector: UPI QR vs Cash
+            // Payment Method Selector: UPI QR vs Cash vs Udhaar (Khata Due)
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 PaymentModeChip(
                     selected = paymentMethod == PaymentMethod.UPI,
                     icon = Icons.Rounded.QrCode2,
-                    label = "Online / UPI QR",
+                    label = "UPI QR",
                     modifier = Modifier
                         .weight(1f)
                         .testTag("payment_mode_upi"),
@@ -411,6 +443,127 @@ fun CartCheckoutSheet(
                         .testTag("payment_mode_cash"),
                     onClick = { paymentMethod = PaymentMethod.CASH }
                 )
+                PaymentModeChip(
+                    selected = paymentMethod == PaymentMethod.UDHAAR,
+                    icon = Icons.Rounded.AccountBalanceWallet,
+                    label = "Udhaar",
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("payment_mode_udhaar"),
+                    onClick = { paymentMethod = PaymentMethod.UDHAAR }
+                )
+            }
+
+            // Cash Tendered & Change Return Calculator Card
+            AnimatedVisibility(visible = paymentMethod == PaymentMethod.CASH) {
+                val cashReceived = cashReceivedText.toDoubleOrNull() ?: 0.0
+                val changeToReturn = (cashReceived - summary.finalTotal).coerceAtLeast(0.0)
+                val quickNotes = remember(summary.finalTotal) {
+                    listOf(50, 100, 200, 500, 1000).filter { it >= summary.finalTotal }
+                        .ifEmpty { listOf(100, 200, 500, 1000) }
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.35f), RoundedCornerShape(18.dp))
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Cash Change Calculator",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                            if (cashReceived >= summary.finalTotal && summary.finalTotal > 0.0) {
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = MaterialTheme.colorScheme.secondary
+                                ) {
+                                    Text(
+                                        text = "Return Change: ${BarcodeAndReceiptUtils.formatRupees(changeToReturn)}",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = Color.White,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            FilterChip(
+                                selected = cashReceivedText == summary.finalTotal.toInt().toString(),
+                                onClick = { cashReceivedText = summary.finalTotal.toInt().toString() },
+                                label = { Text("Exact ${BarcodeAndReceiptUtils.formatRupees(summary.finalTotal)}") }
+                            )
+                            quickNotes.forEach { note ->
+                                FilterChip(
+                                    selected = cashReceivedText == note.toString(),
+                                    onClick = { cashReceivedText = note.toString() },
+                                    label = { Text("₹$note Note") }
+                                )
+                            }
+                        }
+
+                        OutlinedTextField(
+                            value = cashReceivedText,
+                            onValueChange = {
+                                if (it.isEmpty() || it.matches(Regex("^\\d*\\.?\\d{0,2}$"))) {
+                                    cashReceivedText = it
+                                }
+                            },
+                            label = { Text("Cash Received from Customer (₹)") },
+                            prefix = { Text("₹ ") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("cash_tendered_input")
+                        )
+                    }
+                }
+            }
+
+            // Udhaar / Khata Credit Notice Card
+            AnimatedVisibility(visible = paymentMethod == PaymentMethod.UDHAAR) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.4f), RoundedCornerShape(16.dp))
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = "Recording as Udhaar / Khata Due (${BarcodeAndReceiptUtils.formatRupees(summary.finalTotal)})",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                        Text(
+                            text = "This bill will appear under 'Udhaar Due' in Bills & Receipts so you can send a WhatsApp payment reminder or mark it settled in 1 tap when the customer pays.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer
+                        )
+                    }
+                }
             }
 
             // Live Dynamic UPI QR Code Card
@@ -462,12 +615,21 @@ fun CartCheckoutSheet(
                     if (typedNegotiated != null && typedNegotiated >= 0.0 && typedNegotiated != negotiatedTotal) {
                         onApplyNegotiatedTotal(typedNegotiated)
                     }
-                    onCompleteBill(customerName, paymentMethod)
+                    val effectiveCustomer = if (paymentMethod == PaymentMethod.UDHAAR && customerName.isBlank()) {
+                        "Regular Khata Customer"
+                    } else {
+                        customerName
+                    }
+                    onCompleteBill(effectiveCustomer, paymentMethod)
                 },
                 enabled = !isBusy && summary.lines.isNotEmpty(),
                 shape = RoundedCornerShape(16.dp),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.secondary,
+                    containerColor = if (paymentMethod == PaymentMethod.UDHAAR) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.secondary
+                    },
                     contentColor = Color.White
                 ),
                 modifier = Modifier
@@ -478,12 +640,13 @@ fun CartCheckoutSheet(
                 Icon(Icons.Rounded.CheckCircle, contentDescription = null, modifier = Modifier.size(20.dp))
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    text = if (paymentMethod == PaymentMethod.UPI) {
-                        "Payment Received • Generate Bill (${BarcodeAndReceiptUtils.formatRupees(summary.finalTotal)})"
-                    } else {
-                        "Collect Cash • Generate Bill (${BarcodeAndReceiptUtils.formatRupees(summary.finalTotal)})"
+                    text = when (paymentMethod) {
+                        PaymentMethod.UPI -> "Payment Received • Generate Bill (${BarcodeAndReceiptUtils.formatRupees(summary.finalTotal)})"
+                        PaymentMethod.CASH -> "Collect Cash • Generate Bill (${BarcodeAndReceiptUtils.formatRupees(summary.finalTotal)})"
+                        PaymentMethod.UDHAAR -> "Save to Udhaar Khata (${BarcodeAndReceiptUtils.formatRupees(summary.finalTotal)})"
                     },
-                    style = MaterialTheme.typography.labelLarge
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.ExtraBold
                 )
             }
         }
@@ -535,10 +698,12 @@ private fun PaymentModeChip(
 fun BillReceiptSheet(
     bill: Bill,
     shopProfile: ShopProfile?,
+    onSettleUdhaar: (PaymentMethod) -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
     val items = remember(bill) { bill.parsedItems() }
+    val isUdhaar = bill.parsedPaymentMethod == PaymentMethod.UDHAAR
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -564,14 +729,80 @@ fun BillReceiptSheet(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.CheckCircle,
+                        imageVector = if (isUdhaar) Icons.Rounded.AccountBalanceWallet else Icons.Rounded.CheckCircle,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.secondary
+                        tint = if (isUdhaar) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.secondary
                     )
-                    Text("Bill Generated", style = MaterialTheme.typography.headlineSmall)
+                    Text(
+                        text = if (isUdhaar) "Udhaar / Khata Due Bill" else "Bill Generated",
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.ExtraBold
+                    )
                 }
                 IconButton(onClick = onDismiss, modifier = Modifier.size(48.dp)) {
                     Icon(Icons.Rounded.Close, contentDescription = "Close receipt")
+                }
+            }
+
+            // 1-Tap Udhaar / Khata Settlement Card
+            if (isUdhaar) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = "Customer Due: ${BarcodeAndReceiptUtils.formatRupees(bill.finalTotal)} (${bill.customerName})",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Button(
+                                onClick = {
+                                    onSettleUdhaar(PaymentMethod.CASH)
+                                    onDismiss()
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.secondary,
+                                    contentColor = Color.White
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(46.dp)
+                                    .testTag("settle_udhaar_cash_button")
+                            ) {
+                                Text("Mark Paid (Cash)", fontWeight = FontWeight.Bold)
+                            }
+                            Button(
+                                onClick = {
+                                    onSettleUdhaar(PaymentMethod.UPI)
+                                    onDismiss()
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.primary,
+                                    contentColor = Color.White
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(46.dp)
+                                    .testTag("settle_udhaar_upi_button")
+                            ) {
+                                Text("Mark Paid (UPI)", fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
                 }
             }
 
@@ -600,7 +831,7 @@ fun BillReceiptSheet(
                         color = Color(0xFF6B7280)
                     )
                     Text(
-                        text = "Customer: ${bill.customerName} • Paid via ${bill.parsedPaymentMethod.label}",
+                        text = "Customer: ${bill.customerName} • Status: ${bill.parsedPaymentMethod.label}",
                         style = MaterialTheme.typography.bodySmall,
                         color = Color(0xFF374151)
                     )
@@ -657,7 +888,7 @@ fun BillReceiptSheet(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "TOTAL PAID",
+                            text = if (isUdhaar) "TOTAL DUE (UDHAAR)" else "TOTAL PAID",
                             style = MaterialTheme.typography.titleMedium,
                             color = Color(0xFF111827),
                             fontWeight = FontWeight.Bold
@@ -665,7 +896,7 @@ fun BillReceiptSheet(
                         Text(
                             text = BarcodeAndReceiptUtils.formatRupees(bill.finalTotal),
                             style = MaterialTheme.typography.headlineSmall,
-                            color = Color(0xFF0C831F),
+                            color = if (isUdhaar) Color(0xFFE23744) else Color(0xFF0C831F),
                             fontWeight = FontWeight.Bold
                         )
                     }
@@ -717,7 +948,7 @@ fun BillReceiptSheet(
                 ) {
                     Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("WhatsApp")
+                    Text(if (isUdhaar) "WhatsApp Reminder" else "WhatsApp")
                 }
 
                 OutlinedButton(

@@ -69,6 +69,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.data.local.KiranaDatabase
 import com.example.data.model.Bill
+import com.example.data.model.LooseEntryMode
 import com.example.data.model.Product
 import com.example.data.model.UiState
 import com.example.data.repository.KiranaRepository
@@ -200,6 +201,7 @@ private fun MainPosShell(
     val cartItems by viewModel.cartItems.collectAsStateWithLifecycle()
     val negotiatedTotal by viewModel.negotiatedTotal.collectAsStateWithLifecycle()
     val cartSummary by viewModel.cartSummary.collectAsStateWithLifecycle()
+    val parkedCarts by viewModel.parkedCarts.collectAsStateWithLifecycle()
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
     val lastCompletedBill by viewModel.lastCompletedBill.collectAsStateWithLifecycle()
 
@@ -418,6 +420,7 @@ private fun MainPosShell(
                                 productsState = productsState,
                                 cartItems = cartItems,
                                 cartSummary = cartSummary,
+                                parkedCarts = parkedCarts,
                                 isExpandedWidth = isExpandedWidth,
                                 updateState = updateCheckState,
                                 onOpenScanner = {
@@ -426,10 +429,21 @@ private fun MainPosShell(
                                 },
                                 onIncrementPack = { viewModel.incrementPackInCart(it) },
                                 onDecrementPack = { viewModel.decrementPackInCart(it) },
+                                onQuickAddLooseWeight = { product, weightKg ->
+                                    viewModel.addLooseItemToCart(
+                                        product = product,
+                                        mode = LooseEntryMode.KILOGRAM,
+                                        rawValue = weightKg,
+                                        replaceExisting = false
+                                    )
+                                },
                                 onOpenLooseSheet = { looseTargetProduct = it },
                                 onOpenCustomItem = { showCustomItemSheet = true },
                                 onOpenAuditLogs = { showAuditLogsSheet = true },
                                 onOpenCheckout = { showCheckoutSheet = true },
+                                onParkCurrentCart = { viewModel.parkCurrentCart() },
+                                onResumeParkedCart = { viewModel.resumeParkedCart(it) },
+                                onDiscardParkedCart = { viewModel.discardParkedCart(it) },
                                 onOpenSettings = { showSettingsSheet = true },
                                 onOpenAddProduct = {
                                     prefilledNewBarcode = ""
@@ -591,6 +605,10 @@ private fun MainPosShell(
                 showCheckoutSheet = false
             },
             onApplyNegotiatedTotal = { viewModel.applyNegotiatedTotal(it) },
+            onParkCart = { customerName ->
+                viewModel.parkCurrentCart(customerName)
+                showCheckoutSheet = false
+            },
             onOpenSettings = { showSettingsSheet = true },
             onCompleteBill = { customerName, paymentMethod ->
                 showCheckoutSheet = false
@@ -605,6 +623,10 @@ private fun MainPosShell(
         BillReceiptSheet(
             bill = activeReceipt,
             shopProfile = shopProfile,
+            onSettleUdhaar = { method ->
+                viewModel.settleUdhaarBill(activeReceipt, method)
+                selectedReceiptBill = activeReceipt.copy(paymentMethod = method.name)
+            },
             onDismiss = {
                 viewModel.dismissCompletedBill()
                 selectedReceiptBill = null

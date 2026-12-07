@@ -19,7 +19,8 @@ enum class ProductUnitType(val label: String) {
 
 enum class PaymentMethod(val label: String) {
     UPI("UPI QR"),
-    CASH("Cash");
+    CASH("Cash"),
+    UDHAAR("Udhaar (Due)");
 
     companion object {
         fun fromRaw(raw: String?): PaymentMethod =
@@ -41,12 +42,24 @@ enum class AuditEventType(val label: String) {
     DISCOUNT_APPLIED("Bargain"),
     STICKERS_PRINTED("Stickers"),
     PROFILE_UPDATED("Settings"),
-    SESSION_SYNC("Account Sync");
+    SESSION_SYNC("Account Sync"),
+    UDHAAR_SETTLED("Khata Settled");
 
     companion object {
         fun fromRaw(raw: String?): AuditEventType =
             entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: SESSION_SYNC
     }
+}
+
+data class ParkedCartTicket(
+    val id: String,
+    val customerLabel: String,
+    val items: List<CartItem>,
+    val negotiatedTotal: Double?,
+    val parkedAtMillis: Long
+) {
+    val totalAmount: Double
+        get() = negotiatedTotal ?: items.sumOf { it.lineSubtotal }
 }
 
 enum class StickerWeightPreset(

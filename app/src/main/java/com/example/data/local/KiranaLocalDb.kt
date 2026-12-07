@@ -227,6 +227,20 @@ interface KiranaDao {
         insertLogs(logs)
     }
 
+    @Query("UPDATE local_bills SET paymentMethod = :newPaymentMethod WHERE id = :billId AND userId = :userId")
+    suspend fun updateBillPaymentMethod(userId: String, billId: String, newPaymentMethod: String)
+
+    @Transaction
+    suspend fun settleUdhaarBillTransaction(
+        userId: String,
+        billId: String,
+        settledViaMethod: String,
+        log: LocalAuditLogEntity
+    ) {
+        updateBillPaymentMethod(userId, billId, settledViaMethod)
+        insertLog(log)
+    }
+
     @Query("SELECT * FROM local_products WHERE userId = :userId ORDER BY name COLLATE NOCASE ASC")
     suspend fun getAllProductsForUser(userId: String): List<LocalProductEntity>
 

@@ -128,6 +128,47 @@ fun BillsHistoryScreen(
 
                 val upiCount = allBills.count { it.parsedPaymentMethod == PaymentMethod.UPI }
                 val cashCount = allBills.count { it.parsedPaymentMethod == PaymentMethod.CASH }
+                val udhaarBills = remember(allBills) { allBills.filter { it.parsedPaymentMethod == PaymentMethod.UDHAAR } }
+                val udhaarTotal = remember(udhaarBills) { udhaarBills.sumOf { it.finalTotal } }
+
+                if (udhaarBills.isNotEmpty()) {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = Color(0xFFFFF4E5),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(1.dp, SaffronOrange.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
+                            .clickable {
+                                methodFilter = if (methodFilter == PaymentMethod.UDHAAR) null else PaymentMethod.UDHAAR
+                            }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Pending Udhaar / Khata Collection",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = SaffronOrangeDeep,
+                                    fontWeight = FontWeight.ExtraBold
+                                )
+                                Text(
+                                    text = "${udhaarBills.size} unpaid bill(s) • Tap to filter & settle in 1 tap",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Text(
+                                text = BarcodeAndReceiptUtils.formatRupees(udhaarTotal),
+                                style = MaterialTheme.typography.titleMedium,
+                                color = SaffronOrangeDeep,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                        }
+                    }
+                }
 
                 Row(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
@@ -153,6 +194,14 @@ fun BillsHistoryScreen(
                         icon = Icons.Rounded.Payments,
                         onClick = {
                             methodFilter = if (methodFilter == PaymentMethod.CASH) null else PaymentMethod.CASH
+                        }
+                    )
+                    BillFilterPill(
+                        selected = methodFilter == PaymentMethod.UDHAAR,
+                        label = "Udhaar Due (${udhaarBills.size})",
+                        icon = Icons.AutoMirrored.Rounded.ReceiptLong,
+                        onClick = {
+                            methodFilter = if (methodFilter == PaymentMethod.UDHAAR) null else PaymentMethod.UDHAAR
                         }
                     )
                 }
@@ -278,7 +327,9 @@ private fun BillFilterPill(
 @Composable
 private fun BillHistoryCard(bill: Bill, onClick: () -> Unit) {
     val parsedItems = remember(bill) { bill.parsedItems() }
-    val isUpi = bill.parsedPaymentMethod == PaymentMethod.UPI
+    val method = bill.parsedPaymentMethod
+    val isUpi = method == PaymentMethod.UPI
+    val isUdhaar = method == PaymentMethod.UDHAAR
 
     Surface(
         shape = RoundedCornerShape(20.dp),
@@ -286,7 +337,11 @@ private fun BillHistoryCard(bill: Bill, onClick: () -> Unit) {
         shadowElevation = 1.5.dp,
         modifier = Modifier
             .fillMaxWidth()
-            .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f), RoundedCornerShape(20.dp))
+            .border(
+                width = if (isUdhaar) 1.5.dp else 1.dp,
+                color = if (isUdhaar) SaffronOrange.copy(alpha = 0.65f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.7f),
+                shape = RoundedCornerShape(20.dp)
+            )
             .clickable(onClick = onClick)
     ) {
         Column(
@@ -308,15 +363,22 @@ private fun BillHistoryCard(bill: Bill, onClick: () -> Unit) {
                             .size(42.dp)
                             .clip(RoundedCornerShape(12.dp))
                             .background(
-                                if (isUpi) MaterialTheme.colorScheme.primaryContainer
-                                else MaterialTheme.colorScheme.secondaryContainer
+                                when {
+                                    isUdhaar -> Color(0xFFFFF4E5)
+                                    isUpi -> MaterialTheme.colorScheme.primaryContainer
+                                    else -> MaterialTheme.colorScheme.secondaryContainer
+                                }
                             ),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            imageVector = if (isUpi) Icons.Rounded.QrCode2 else Icons.Rounded.Payments,
+                            imageVector = when {
+                                isUdhaar -> Icons.AutoMirrored.Rounded.ReceiptLong
+                                isUpi -> Icons.Rounded.QrCode2
+                                else -> Icons.Rounded.Payments
+                            },
                             contentDescription = null,
-                            tint = if (isUpi) SaffronOrangeDeep else EmeraldGreen,
+                            tint = if (isUpi || isUdhaar) SaffronOrangeDeep else EmeraldGreen,
                             modifier = Modifier.size(21.dp)
                         )
                     }
@@ -336,12 +398,16 @@ private fun BillHistoryCard(bill: Bill, onClick: () -> Unit) {
 
                 Surface(
                     shape = RoundedCornerShape(10.dp),
-                    color = if (isUpi) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant
+                    color = when {
+                        isUdhaar -> Color(0xFFFFE5CC)
+                        isUpi -> MaterialTheme.colorScheme.primaryContainer
+                        else -> MaterialTheme.colorScheme.surfaceVariant
+                    }
                 ) {
                     Text(
-                        text = bill.parsedPaymentMethod.label,
+                        text = if (isUdhaar) "UDHAAR DUE • SETTLE" else method.label,
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (isUpi) SaffronOrangeDeep else MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = if (isUpi || isUdhaar) SaffronOrangeDeep else MaterialTheme.colorScheme.onSurfaceVariant,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
                     )

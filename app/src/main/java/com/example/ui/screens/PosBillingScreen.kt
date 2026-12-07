@@ -50,6 +50,8 @@ import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Inventory2
 import androidx.compose.material.icons.rounded.LocalDrink
 import androidx.compose.material.icons.rounded.NewReleases
+import androidx.compose.material.icons.rounded.PauseCircleOutline
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Print
 import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Remove
@@ -89,6 +91,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.model.CartItem
 import com.example.data.model.CartSummary
+import com.example.data.model.LooseEntryMode
+import com.example.data.model.ParkedCartTicket
 import com.example.data.model.Product
 import com.example.data.model.ProductUnitType
 import com.example.data.model.ShopProfile
@@ -133,17 +137,22 @@ fun PosBillingScreen(
     productsState: UiState<List<Product>>,
     cartItems: List<CartItem>,
     cartSummary: CartSummary,
+    parkedCarts: List<ParkedCartTicket>,
     isExpandedWidth: Boolean,
     updateState: AppUpdateCheckState,
     onOpenScanner: () -> Unit,
     onIncrementPack: (Product) -> Unit,
     onDecrementPack: (String) -> Unit,
+    onQuickAddLooseWeight: (Product, Double) -> Unit,
     onOpenLooseSheet: (Product) -> Unit,
     onOpenCustomItem: () -> Unit,
     onOpenMultiStickerPrinter: () -> Unit,
     onOpenUpdateCenter: () -> Unit,
     onOpenAuditLogs: () -> Unit,
     onOpenCheckout: () -> Unit,
+    onParkCurrentCart: () -> Unit,
+    onResumeParkedCart: (String) -> Unit,
+    onDiscardParkedCart: (String) -> Unit,
     onOpenSettings: () -> Unit,
     onOpenAddProduct: () -> Unit,
     onSeedStarterCatalog: () -> Unit
@@ -475,6 +484,71 @@ fun PosBillingScreen(
                             }
                         }
                     }
+
+                    // Active Parked / Hold Bills Strip
+                    AnimatedVisibility(visible = parkedCarts.isNotEmpty()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = "PARKED / ON-HOLD COUNTER BILLS (${parkedCarts.size})",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = SaffronOrangeDeep,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                            Row(
+                                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                parkedCarts.forEach { ticket ->
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = SaffronContainer,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .border(1.dp, SaffronOrange.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+                                            .clickable { onResumeParkedCart(ticket.id) }
+                                            .testTag("resume_parked_cart_${ticket.id}")
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Icon(
+                                                Icons.Rounded.PlayArrow,
+                                                contentDescription = null,
+                                                tint = SaffronOrangeDeep,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Column {
+                                                Text(
+                                                    text = ticket.customerLabel,
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    color = SaffronOrangeDeep,
+                                                    fontWeight = FontWeight.ExtraBold
+                                                )
+                                                Text(
+                                                    text = "${ticket.items.size} items • ${BarcodeAndReceiptUtils.formatRupees(ticket.totalAmount)}",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                            IconButton(
+                                                onClick = { onDiscardParkedCart(ticket.id) },
+                                                modifier = Modifier.size(24.dp)
+                                            ) {
+                                                Icon(
+                                                    Icons.Rounded.Close,
+                                                    contentDescription = "Discard hold bill",
+                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    modifier = Modifier.size(14.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
 
@@ -533,6 +607,7 @@ fun PosBillingScreen(
                                     inCart = cartQtyByProduct[product.id],
                                     onAddPack = { onIncrementPack(product) },
                                     onDecrementPack = { onDecrementPack(product.id) },
+                                    onQuickAddLooseKg = { weightKg -> onQuickAddLooseWeight(product, weightKg) },
                                     onOpenLooseWeight = { onOpenLooseSheet(product) }
                                 )
                             }
@@ -647,27 +722,60 @@ fun PosBillingScreen(
                         }
                     }
 
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = Color.White
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = Color.White.copy(alpha = 0.18f),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable(onClick = onParkCurrentCart)
+                                .testTag("hold_cart_button")
                         ) {
-                            Text(
-                                text = "Checkout",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = EmeraldGreenDeep,
-                                fontWeight = FontWeight.ExtraBold
-                            )
-                            Icon(
-                                Icons.AutoMirrored.Rounded.ArrowForward,
-                                contentDescription = "Open bill checkout",
-                                tint = EmeraldGreenDeep,
-                                modifier = Modifier.size(18.dp)
-                            )
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    Icons.Rounded.PauseCircleOutline,
+                                    contentDescription = "Hold bill",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = "Hold",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = Color.White,
+                                    fontWeight = FontWeight.ExtraBold
+                                )
+                            }
+                        }
+
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = Color.White
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = "Checkout",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = EmeraldGreenDeep,
+                                    fontWeight = FontWeight.ExtraBold
+                                )
+                                Icon(
+                                    Icons.AutoMirrored.Rounded.ArrowForward,
+                                    contentDescription = "Open bill checkout",
+                                    tint = EmeraldGreenDeep,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -951,6 +1059,7 @@ private fun QuickCommerceProductCard(
     inCart: CartItem?,
     onAddPack: () -> Unit,
     onDecrementPack: () -> Unit,
+    onQuickAddLooseKg: (Double) -> Unit,
     onOpenLooseWeight: () -> Unit
 ) {
     val isLoose = product.parsedUnitType == ProductUnitType.LOOSE
@@ -1084,6 +1193,51 @@ private fun QuickCommerceProductCard(
                         fontWeight = FontWeight.ExtraBold,
                         modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                     )
+                }
+
+                // 1-Tap Instant Weight Chips for Loose Items (+500g / +1kg) right on card
+                if (isLoose) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.background,
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(8.dp))
+                                .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(8.dp))
+                                .clickable { onQuickAddLooseKg(0.5) }
+                                .testTag("quick_loose_500g_${product.id}")
+                        ) {
+                            Text(
+                                text = "+500g",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = SaffronOrangeDeep,
+                                fontWeight = FontWeight.ExtraBold,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 5.dp)
+                            )
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.background,
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(8.dp))
+                                .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(8.dp))
+                                .clickable { onQuickAddLooseKg(1.0) }
+                                .testTag("quick_loose_1kg_${product.id}")
+                        ) {
+                            Text(
+                                text = "+1 kg",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = EmeraldGreenDeep,
+                                fontWeight = FontWeight.ExtraBold,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 5.dp)
+                            )
+                        }
+                    }
                 }
             }
 

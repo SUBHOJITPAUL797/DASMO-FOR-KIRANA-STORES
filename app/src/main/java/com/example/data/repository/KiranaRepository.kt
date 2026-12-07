@@ -603,6 +603,37 @@ class KiranaRepository(
         }
     }
 
+    suspend fun settleUdhaarBill(
+        userId: String,
+        bill: Bill,
+        settledVia: PaymentMethod
+    ): Result<Unit> {
+        return try {
+            val uid = requireUserId()
+            check(uid == userId) { "Authenticated user mismatch." }
+            require(settledVia != PaymentMethod.UDHAAR) { "Select Cash or UPI QR to settle due bill." }
+            val now = System.currentTimeMillis()
+            val log = newLocalLog(
+                uid = uid,
+                eventType = AuditEventType.UDHAAR_SETTLED,
+                title = "Khata settled for #${bill.billNumber} (${settledVia.label})",
+                details = "${bill.customerName} paid ${BarcodeAndReceiptUtils.formatRupees(bill.finalTotal)} via ${settledVia.label}",
+                amount = bill.finalTotal,
+                refId = bill.id,
+                nowMillis = now
+            )
+            localDao.settleUdhaarBillTransaction(
+                userId = uid,
+                billId = bill.id,
+                settledViaMethod = settledVia.name,
+                log = log
+            )
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
     suspend fun exportLocalBackupJson(userId: String): Result<String> {
         return try {
             val uid = requireUserId()
