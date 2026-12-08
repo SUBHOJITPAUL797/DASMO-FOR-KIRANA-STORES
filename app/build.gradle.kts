@@ -26,7 +26,7 @@ fun parseVersionCodeFromName(versionName: String): Int {
 
 val resolvedVersionName = (findProperty("APP_VERSION_NAME") as? String)?.takeIf { it.isNotBlank() }
   ?: System.getenv("APP_VERSION_NAME")?.takeIf { it.isNotBlank() }
-  ?: "1.0.0"
+  ?: "1.0.3"
 
 val resolvedVersionCode = (findProperty("APP_VERSION_CODE") as? String)?.toIntOrNull()
   ?: System.getenv("APP_VERSION_CODE")?.toIntOrNull()
