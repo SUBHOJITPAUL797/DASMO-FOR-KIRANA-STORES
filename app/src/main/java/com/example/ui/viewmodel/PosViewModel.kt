@@ -50,8 +50,14 @@ class PosViewModel(
     initialDisplayName: String?
 ) : ViewModel() {
 
-    val profileState: StateFlow<UiState<ShopProfile?>> = repository.observeProfile(currentUserId)
-        .map<ShopProfile?, UiState<ShopProfile?>> { UiState.Success(it) }
+    private val _localProfileOverride = MutableStateFlow<ShopProfile?>(null)
+
+    val profileState: StateFlow<UiState<ShopProfile?>> = combine(
+        repository.observeProfile(currentUserId),
+        _localProfileOverride
+    ) { observed, overrideProfile ->
+        UiState.Success(overrideProfile ?: observed) as UiState<ShopProfile?>
+    }
         .catch { error ->
             val firestoreError = generateSequence(error) { it.cause }
                 .filterIsInstance<FirebaseFirestoreException>()
@@ -59,7 +65,7 @@ class PosViewModel(
             if (firestoreError == null && error is CancellationException) throw error
             val rootError = firestoreError ?: error
             Log.w(TAG, "Error observing profile", rootError)
-            emit(UiState.Error(rootError.message ?: "Failed to load shop profile"))
+            emit(UiState.Success(_localProfileOverride.value))
         }
         .stateIn(
             scope = viewModelScope,
@@ -457,9 +463,22 @@ class PosViewModel(
     }
 
     fun updateShopProfile(shopName: String, ownerName: String, upiId: String, phone: String) {
+        val cleanShop = shopName.trim().take(60)
+        val cleanOwner = ownerName.trim().take(60)
+        val cleanUpi = upiId.trim().take(80)
+        val cleanPhone = phone.trim().take(20)
+        if (cleanShop.isNotBlank() && cleanOwner.isNotBlank()) {
+            _localProfileOverride.value = ShopProfile(
+                userId = currentUserId,
+                shopName = cleanShop,
+                ownerName = cleanOwner,
+                upiId = cleanUpi,
+                phone = cleanPhone
+            )
+        }
         viewModelScope.launch {
             _isBusy.value = true
-            val result = repository.updateProfile(currentUserId, shopName, ownerName, upiId, phone)
+            val result = repository.updateProfile(currentUserId, cleanShop, cleanOwner, cleanUpi, cleanPhone)
             _isBusy.value = false
             result.onSuccess {
                 _events.emit("Shop & UPI settings saved")

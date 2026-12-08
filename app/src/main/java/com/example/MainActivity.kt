@@ -89,6 +89,7 @@ import com.example.ui.sheets.CustomQuickItemSheet
 import com.example.ui.sheets.LooseItemWeightSheet
 import com.example.ui.sheets.MultiBarcodePrintSheet
 import com.example.ui.sheets.ProductEditorSheet
+import com.example.ui.sheets.ShopLogoStudioSheet
 import com.example.ui.sheets.ShopSettingsSheet
 import com.example.ui.theme.KiranaFlowTheme
 import com.example.ui.viewmodel.PosViewModel
@@ -97,9 +98,8 @@ import com.example.util.AppUpdateCheckState
 import com.example.util.AppUpdateDownloadState
 import com.example.util.BarcodeAndReceiptUtils
 import com.example.util.GitHubUpdateManager
-import com.google.firebase.Firebase
+import com.example.util.ShopLogoGenerator
 import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.auth.auth
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -144,24 +144,35 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 fun AppContent() {
-    var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
+    val authInstance = remember { AuthManager.safeAuth() }
+    var currentUser by remember { mutableStateOf(authInstance?.currentUser) }
+    var localOfflineUserId by remember { mutableStateOf<String?>(null) }
 
-    DisposableEffect(Unit) {
-        val listener = FirebaseAuth.AuthStateListener { auth ->
-            currentUser = auth.currentUser
+    DisposableEffect(authInstance) {
+        if (authInstance != null) {
+            val listener = FirebaseAuth.AuthStateListener { auth ->
+                currentUser = auth.currentUser
+            }
+            authInstance.addAuthStateListener(listener)
+            onDispose { authInstance.removeAuthStateListener(listener) }
+        } else {
+            onDispose { }
         }
-        Firebase.auth.addAuthStateListener(listener)
-        onDispose { Firebase.auth.removeAuthStateListener(listener) }
     }
 
     val user = currentUser
-    if (user == null) {
-        AuthScreen(onAuthSuccess = { currentUser = Firebase.auth.currentUser })
+    val activeUserId = user?.uid ?: localOfflineUserId
+    if (activeUserId == null) {
+        AuthScreen(
+            onAuthSuccess = { currentUser = AuthManager.safeAuth()?.currentUser },
+            onContinueOfflineLocal = { localOfflineUserId = "local_shopkeeper" }
+        )
     } else {
-        key(user.uid) {
+        key(activeUserId) {
             MainPosShell(
-                currentUserId = user.uid,
-                displayName = user.displayName
+                currentUserId = activeUserId,
+                displayName = user?.displayName ?: "Shopkeeper",
+                onSignedOut = { localOfflineUserId = null }
             )
         }
     }
@@ -170,7 +181,8 @@ fun AppContent() {
 @Composable
 private fun MainPosShell(
     currentUserId: String,
-    displayName: String?
+    displayName: String?,
+    onSignedOut: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -186,7 +198,11 @@ private fun MainPosShell(
                 val db = KiranaRepository.createConfiguredFirestore(app)
                 val localDao = KiranaDatabase.getInstance(app).kiranaDao()
                 PosViewModel(
-                    repository = KiranaRepository(db = db, localDao = localDao),
+                    repository = KiranaRepository(
+                        db = db,
+                        localDao = localDao,
+                        context = app.applicationContext
+                    ),
                     currentUserId = currentUserId,
                     initialDisplayName = displayName
                 )
@@ -227,6 +243,8 @@ private fun MainPosShell(
     var multiStickerInitialProductId by remember { mutableStateOf<String?>(null) }
     var selectedReceiptBill by remember { mutableStateOf<Bill?>(null) }
     var showSettingsSheet by remember { mutableStateOf(false) }
+    var showLogoStudioSheet by remember { mutableStateOf(false) }
+    var logoRevision by remember { mutableStateOf(0) }
     var showUpdateCenterSheet by remember { mutableStateOf(false) }
 
     var autoCheckUpdates by remember {
@@ -308,8 +326,14 @@ private fun MainPosShell(
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route ?: Routes.BILL
 
-    val shopProfile = (profileState as? UiState.Success)?.data
-    val shopName = shopProfile?.shopName ?: "KiranaFlow Store"
+    val rawProfile = (profileState as? UiState.Success)?.data
+    val shopProfile = remember(rawProfile, currentUserId) {
+        BarcodeAndReceiptUtils.resolveEffectiveShopProfile(context, rawProfile, currentUserId)
+    }
+    val shopName = shopProfile.shopName.ifBlank { "My Kirana Store" }
+    val activeLogoBitmap = remember(shopProfile, logoRevision) {
+        ShopLogoGenerator.loadActiveShopOrAppLogoBitmap(context, shopProfile)
+    }
     val allBills = (billsState as? UiState.Success)?.data.orEmpty()
     val allProducts = (productsState as? UiState.Success)?.data.orEmpty()
     val logsCount = (logsState as? UiState.Success)?.data?.size ?: 0
@@ -423,6 +447,8 @@ private fun MainPosShell(
                                 parkedCarts = parkedCarts,
                                 isExpandedWidth = isExpandedWidth,
                                 updateState = updateCheckState,
+                                customLogoBitmap = activeLogoBitmap,
+                                onOpenLogoStudio = { showLogoStudioSheet = true },
                                 onOpenScanner = {
                                     lastScanFeedback = null
                                     showScanner = true
@@ -623,6 +649,7 @@ private fun MainPosShell(
         BillReceiptSheet(
             bill = activeReceipt,
             shopProfile = shopProfile,
+            customLogoBitmap = activeLogoBitmap,
             onSettleUdhaar = { method ->
                 viewModel.settleUdhaarBill(activeReceipt, method)
                 selectedReceiptBill = activeReceipt.copy(paymentMethod = method.name)
@@ -697,10 +724,15 @@ private fun MainPosShell(
     if (showSettingsSheet) {
         ShopSettingsSheet(
             profile = shopProfile,
+            customLogoBitmap = activeLogoBitmap,
             updateState = updateCheckState,
             installedVersion = GitHubUpdateManager.currentInstalledVersion(),
             onSave = { sName, owner, upi, phone ->
                 viewModel.updateShopProfile(sName, owner, upi, phone)
+            },
+            onOpenLogoStudio = {
+                showSettingsSheet = false
+                showLogoStudioSheet = true
             },
             onOpenUpdateCenter = {
                 showSettingsSheet = false
@@ -722,7 +754,8 @@ private fun MainPosShell(
                             context = context,
                             wipeRoomRecords = false
                         )
-                    }
+                    },
+                    onSignOutComplete = onSignedOut
                 )
             },
             onWipeLocalAndSignOut = {
@@ -737,10 +770,31 @@ private fun MainPosShell(
                             userId = currentUserId,
                             wipeRoomRecords = true
                         )
-                    }
+                    },
+                    onSignOutComplete = onSignedOut
                 )
             },
             onDismiss = { showSettingsSheet = false }
+        )
+    }
+
+    if (showLogoStudioSheet) {
+        ShopLogoStudioSheet(
+            userId = currentUserId,
+            shopName = shopName,
+            onLogoSaved = {
+                logoRevision++
+                scope.launch {
+                    snackbarHostState.showSnackbar("Shop logo saved for bills & WhatsApp receipts")
+                }
+            },
+            onLogoReset = {
+                logoRevision++
+                scope.launch {
+                    snackbarHostState.showSnackbar("Restored default Dasmo KiranaFlow logo")
+                }
+            },
+            onDismiss = { showLogoStudioSheet = false }
         )
     }
 

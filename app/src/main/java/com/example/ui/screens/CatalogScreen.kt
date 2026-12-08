@@ -55,6 +55,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.model.Product
 import com.example.data.model.ProductUnitType
@@ -100,15 +101,22 @@ fun CatalogScreen(
                     val productsData = (productsState as? UiState.Success)?.data.orEmpty()
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Catalog & Stickers", style = MaterialTheme.typography.headlineSmall)
                             Text(
-                                text = "Manage stock & print barcode stickers for Potatoes, Onions & Dal",
+                                text = "Catalog & Stickers",
+                                style = MaterialTheme.typography.headlineSmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "Manage stock & barcode labels",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                         if (productsData.isNotEmpty()) {
@@ -117,13 +125,13 @@ fun CatalogScreen(
                                 color = EmeraldGreen,
                                 shadowElevation = 2.dp,
                                 modifier = Modifier
-                                    .height(48.dp)
+                                    .heightIn(min = 46.dp)
                                     .clip(RoundedCornerShape(14.dp))
                                     .clickable(onClick = onOpenMultiStickerPrinter)
                                     .testTag("open_multi_sticker_printer_button")
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 14.dp),
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
@@ -137,7 +145,9 @@ fun CatalogScreen(
                                         text = "Sticker Studio",
                                         style = MaterialTheme.typography.labelLarge,
                                         color = Color.White,
-                                        fontWeight = FontWeight.ExtraBold
+                                        fontWeight = FontWeight.ExtraBold,
+                                        maxLines = 1,
+                                        softWrap = false
                                     )
                                 }
                             }
@@ -188,7 +198,7 @@ fun CatalogScreen(
                         )
                         CatalogFilterPill(
                             selected = filter == CatalogFilter.LOOSE,
-                            label = "Loose / Unbarcoded ($looseCount)",
+                            label = "Loose ($looseCount)",
                             onClick = { filter = CatalogFilter.LOOSE }
                         )
                         CatalogFilterPill(
@@ -272,7 +282,7 @@ fun CatalogScreen(
                         }
                     } else {
                         LazyColumn(
-                            contentPadding = PaddingValues(16.dp, 14.dp, 16.dp, 96.dp),
+                            contentPadding = PaddingValues(start = 16.dp, top = 14.dp, end = 16.dp, bottom = 108.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                             modifier = Modifier.fillMaxSize()
                         ) {
@@ -356,7 +366,9 @@ private fun CatalogFilterPill(
                 text = label,
                 style = MaterialTheme.typography.labelMedium,
                 color = fgColor,
-                fontWeight = if (selected || isAlert) FontWeight.Bold else FontWeight.SemiBold
+                fontWeight = if (selected || isAlert) FontWeight.Bold else FontWeight.SemiBold,
+                maxLines = 1,
+                softWrap = false
             )
         }
     }
@@ -390,7 +402,7 @@ private fun CatalogProductCard(
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.Top
             ) {
                 Row(
@@ -413,7 +425,17 @@ private fun CatalogProductCard(
                         )
                     }
 
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    val formattedStock = if (product.stockQty == product.stockQty.toLong().toDouble()) {
+                        product.stockQty.toLong().toString()
+                    } else {
+                        product.stockQty.toString()
+                    }
+                    val stockUnit = if (isLoose) "kg" else "pcs"
+
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -427,6 +449,8 @@ private fun CatalogProductCard(
                                     style = MaterialTheme.typography.labelSmall,
                                     color = if (isLoose) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
                                     fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    softWrap = false,
                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                 )
                             }
@@ -436,18 +460,22 @@ private fun CatalogProductCard(
                                     color = MaterialTheme.colorScheme.errorContainer
                                 ) {
                                     Text(
-                                        text = "LOW STOCK (${product.stockQty})",
+                                        text = "LOW ($formattedStock $stockUnit)",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.error,
                                         fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        softWrap = false,
                                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                     )
                                 }
                             } else {
                                 Text(
-                                    text = "Stock: ${product.stockQty}",
+                                    text = "Stock: $formattedStock $stockUnit",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
@@ -455,12 +483,16 @@ private fun CatalogProductCard(
                         Text(
                             text = product.name,
                             style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
                         )
                         Text(
                             text = "Code: ${product.barcode}",
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -469,7 +501,9 @@ private fun CatalogProductCard(
                     Text(
                         text = "${BarcodeAndReceiptUtils.formatRupees(product.sellingPrice)}$unitSuffix",
                         style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.ExtraBold
+                        fontWeight = FontWeight.ExtraBold,
+                        maxLines = 1,
+                        softWrap = false
                     )
                     val isPos = product.marginPerUnit >= 0.0
                     Surface(
@@ -485,13 +519,15 @@ private fun CatalogProductCard(
                             style = MaterialTheme.typography.labelSmall,
                             color = if (isPos) EmeraldGreen else MaterialTheme.colorScheme.error,
                             fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false,
                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                         )
                     }
                 }
             }
 
-            // Polished Action Button Row
+            // Clean Single-Line Action Button Row (Zero text wrap/clip)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -504,17 +540,20 @@ private fun CatalogProductCard(
                         containerColor = MaterialTheme.colorScheme.primaryContainer,
                         contentColor = SaffronOrangeDeep
                     ),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
                     modifier = Modifier
                         .weight(1f)
-                        .height(48.dp)
+                        .heightIn(min = 48.dp)
                 ) {
                     Icon(Icons.Rounded.QrCode, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        text = if (isLoose) "Bag / Shelf Sticker" else "Sticker",
+                        text = if (isLoose) "Print Label" else "Sticker",
                         style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
 
@@ -523,21 +562,22 @@ private fun CatalogProductCard(
                     shape = RoundedCornerShape(13.dp),
                     color = MaterialTheme.colorScheme.secondaryContainer,
                     modifier = Modifier
-                        .height(48.dp)
+                        .heightIn(min = 48.dp)
                         .clip(RoundedCornerShape(13.dp))
                         .clickable { onQuickRestock(10.0) }
                         .testTag("quick_restock_${product.id}")
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    Box(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
+                        contentAlignment = Alignment.Center
                     ) {
                         Text(
                             text = if (isLoose) "+10kg" else "+10",
                             style = MaterialTheme.typography.labelLarge,
                             color = EmeraldGreen,
-                            fontWeight = FontWeight.ExtraBold
+                            fontWeight = FontWeight.ExtraBold,
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
                 }

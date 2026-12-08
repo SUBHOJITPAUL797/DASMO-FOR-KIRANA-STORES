@@ -83,6 +83,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -140,6 +141,8 @@ fun PosBillingScreen(
     parkedCarts: List<ParkedCartTicket>,
     isExpandedWidth: Boolean,
     updateState: AppUpdateCheckState,
+    customLogoBitmap: android.graphics.Bitmap? = null,
+    onOpenLogoStudio: () -> Unit = {},
     onOpenScanner: () -> Unit,
     onIncrementPack: (Product) -> Unit,
     onDecrementPack: (String) -> Unit,
@@ -157,10 +160,15 @@ fun PosBillingScreen(
     onOpenAddProduct: () -> Unit,
     onSeedStarterCatalog: () -> Unit
 ) {
+    val context = androidx.compose.ui.platform.LocalContext.current
     var searchQuery by remember { mutableStateOf("") }
     var unitFilter by remember { mutableStateOf<ProductUnitType?>(null) }
 
-    val shopName = (profileState as? UiState.Success)?.data?.shopName ?: "KiranaFlow Store"
+    val profileData = (profileState as? UiState.Success)?.data
+    val effectiveShop = remember(profileData) {
+        BarcodeAndReceiptUtils.resolveEffectiveShopProfile(context, profileData)
+    }
+    val shopName = effectiveShop.shopName.ifBlank { "My Kirana Store" }
     val products = (productsState as? UiState.Success)?.data.orEmpty()
     val looseCount = remember(products) { products.count { it.parsedUnitType == ProductUnitType.LOOSE } }
     val packCount = remember(products) { products.count { it.parsedUnitType == ProductUnitType.PACK } }
@@ -198,10 +206,10 @@ fun PosBillingScreen(
                         .padding(horizontal = 16.dp, vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    // Row 1: Full Store Title + Compact Action Icons
+                    // Row 1: Clean Store Title + Custom Shop Logo Badge + Compact Action Icons
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Row(
@@ -211,45 +219,43 @@ fun PosBillingScreen(
                         ) {
                             Surface(
                                 shape = RoundedCornerShape(13.dp),
-                                color = SaffronOrange,
-                                modifier = Modifier.size(42.dp)
+                                color = if (customLogoBitmap != null) Color.White else SaffronOrange,
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(RoundedCornerShape(13.dp))
+                                    .clickable(onClick = onOpenLogoStudio)
+                                    .testTag("header_shop_logo_badge")
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Storefront,
-                                        contentDescription = null,
-                                        tint = Color.White,
-                                        modifier = Modifier.size(22.dp)
-                                    )
+                                    if (customLogoBitmap != null) {
+                                        androidx.compose.foundation.Image(
+                                            bitmap = customLogoBitmap.asImageBitmap(),
+                                            contentDescription = "Shop Logo — Tap to customize",
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .clip(RoundedCornerShape(13.dp))
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Storefront,
+                                            contentDescription = "Shop Logo — Tap to customize",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                    }
                                 }
                             }
-                            Column(modifier = Modifier.weight(1f)) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(7.dp)
-                                            .clip(CircleShape)
-                                            .background(EmeraldGreenDeep)
-                                    )
-                                    Text(
-                                        text = "SWIGGY-FAST OFFLINE POS",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = EmeraldGreenDeep,
-                                        fontWeight = FontWeight.ExtraBold
-                                    )
-                                }
-                                Text(
-                                    text = shopName,
-                                    style = MaterialTheme.typography.titleLarge,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
+                            Text(
+                                text = shopName,
+                                style = MaterialTheme.typography.titleLarge,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                fontWeight = FontWeight.ExtraBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clickable(onClick = onOpenSettings)
+                            )
                         }
 
                         Row(
@@ -591,9 +597,9 @@ fun PosBillingScreen(
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                             modifier = Modifier.fillMaxSize()
                         ) {
-                            // Sleek Swiggy Quick-Action Strip (Sticker Size Studio + Starter Items helper)
+                            // Quick-Action Strip (Sticker Size Studio + Starter Items helper)
                             item(span = { GridItemSpan(maxLineSpan) }) {
-                                SwiggyQuickActionBanner(
+                                QuickActionBanner(
                                     totalProductsCount = products.size,
                                     onOpenMultiStickerPrinter = onOpenMultiStickerPrinter,
                                     onOpenAddProduct = onOpenAddProduct,
@@ -642,32 +648,33 @@ fun PosBillingScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                        .padding(horizontal = 12.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.weight(1f)
                     ) {
                         Surface(
                             shape = RoundedCornerShape(12.dp),
                             color = Color.White.copy(alpha = 0.18f),
-                            modifier = Modifier.size(42.dp)
+                            modifier = Modifier.size(40.dp)
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
                                     Icons.Rounded.ShoppingBag,
                                     contentDescription = null,
                                     tint = Color.White,
-                                    modifier = Modifier.size(21.dp)
+                                    modifier = Modifier.size(20.dp)
                                 )
                             }
                         }
-                        Column {
+                        Column(modifier = Modifier.weight(1f)) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
                                 AnimatedContent(
                                     targetState = cartSummary.lines.size,
@@ -681,19 +688,23 @@ fun PosBillingScreen(
                                         text = "$itemCount ${if (itemCount == 1) "ITEM" else "ITEMS"}",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = Color.White,
-                                        fontWeight = FontWeight.ExtraBold
+                                        fontWeight = FontWeight.ExtraBold,
+                                        maxLines = 1,
+                                        softWrap = false
                                     )
                                 }
                                 Text(
-                                    text = "• Profit ${BarcodeAndReceiptUtils.formatSignedRupees(cartSummary.netProfit)}",
+                                    text = "• ${BarcodeAndReceiptUtils.formatSignedRupees(cartSummary.netProfit)}",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = if (cartSummary.netProfit >= 0) Color(0xFFBBF7D0) else Color(0xFFFECACA),
-                                    fontWeight = FontWeight.Bold
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
                                 AnimatedContent(
                                     targetState = cartSummary.finalTotal,
@@ -705,9 +716,11 @@ fun PosBillingScreen(
                                 ) { totalAmt ->
                                     Text(
                                         text = BarcodeAndReceiptUtils.formatRupees(totalAmt),
-                                        style = MaterialTheme.typography.headlineSmall,
+                                        style = MaterialTheme.typography.titleLarge,
                                         color = Color.White,
-                                        fontWeight = FontWeight.ExtraBold
+                                        fontWeight = FontWeight.ExtraBold,
+                                        maxLines = 1,
+                                        softWrap = false
                                     )
                                 }
                                 if (cartSummary.discountAmount > 0.01) {
@@ -715,7 +728,9 @@ fun PosBillingScreen(
                                         text = BarcodeAndReceiptUtils.formatRupees(cartSummary.subtotal),
                                         style = MaterialTheme.typography.bodySmall,
                                         color = Color.White.copy(alpha = 0.78f),
-                                        textDecoration = TextDecoration.LineThrough
+                                        textDecoration = TextDecoration.LineThrough,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
                             }
@@ -723,7 +738,7 @@ fun PosBillingScreen(
                     }
 
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Surface(
@@ -735,7 +750,7 @@ fun PosBillingScreen(
                                 .testTag("hold_cart_button")
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
@@ -743,13 +758,15 @@ fun PosBillingScreen(
                                     Icons.Rounded.PauseCircleOutline,
                                     contentDescription = "Hold bill",
                                     tint = Color.White,
-                                    modifier = Modifier.size(16.dp)
+                                    modifier = Modifier.size(15.dp)
                                 )
                                 Text(
                                     text = "Hold",
                                     style = MaterialTheme.typography.labelMedium,
                                     color = Color.White,
-                                    fontWeight = FontWeight.ExtraBold
+                                    fontWeight = FontWeight.ExtraBold,
+                                    maxLines = 1,
+                                    softWrap = false
                                 )
                             }
                         }
@@ -759,21 +776,23 @@ fun PosBillingScreen(
                             color = Color.White
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 Text(
                                     text = "Checkout",
                                     style = MaterialTheme.typography.labelLarge,
                                     color = EmeraldGreenDeep,
-                                    fontWeight = FontWeight.ExtraBold
+                                    fontWeight = FontWeight.ExtraBold,
+                                    maxLines = 1,
+                                    softWrap = false
                                 )
                                 Icon(
                                     Icons.AutoMirrored.Rounded.ArrowForward,
                                     contentDescription = "Open bill checkout",
                                     tint = EmeraldGreenDeep,
-                                    modifier = Modifier.size(18.dp)
+                                    modifier = Modifier.size(17.dp)
                                 )
                             }
                         }
@@ -909,7 +928,7 @@ private fun QuickToolActionPill(
 }
 
 @Composable
-private fun SwiggyQuickActionBanner(
+private fun QuickActionBanner(
     totalProductsCount: Int,
     onOpenMultiStickerPrinter: () -> Unit,
     onOpenAddProduct: () -> Unit,
@@ -929,7 +948,7 @@ private fun SwiggyQuickActionBanner(
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(
@@ -951,17 +970,21 @@ private fun SwiggyQuickActionBanner(
                             )
                         }
                     }
-                    Column {
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = "Custom Sticker Size & Weight Barcodes",
                             style = MaterialTheme.typography.titleSmall,
                             color = MaterialTheme.colorScheme.onSurface,
-                            fontWeight = FontWeight.ExtraBold
+                            fontWeight = FontWeight.ExtraBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                         Text(
                             text = "Preview & adjust exact mm size for Potatoes, Onions & shelves",
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -974,7 +997,7 @@ private fun SwiggyQuickActionBanner(
                         .clickable(onClick = onOpenMultiStickerPrinter)
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 8.dp),
+                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 9.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
@@ -988,7 +1011,9 @@ private fun SwiggyQuickActionBanner(
                             text = "Stickers",
                             style = MaterialTheme.typography.labelMedium,
                             color = Color.White,
-                            fontWeight = FontWeight.ExtraBold
+                            fontWeight = FontWeight.ExtraBold,
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
                 }
@@ -1211,13 +1236,19 @@ private fun QuickCommerceProductCard(
                                 .clickable { onQuickAddLooseKg(0.5) }
                                 .testTag("quick_loose_500g_${product.id}")
                         ) {
-                            Text(
-                                text = "+500g",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = SaffronOrangeDeep,
-                                fontWeight = FontWeight.ExtraBold,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 5.dp)
-                            )
+                            Box(
+                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "+500g",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = SaffronOrangeDeep,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
                         }
                         Surface(
                             shape = RoundedCornerShape(8.dp),
@@ -1229,35 +1260,45 @@ private fun QuickCommerceProductCard(
                                 .clickable { onQuickAddLooseKg(1.0) }
                                 .testTag("quick_loose_1kg_${product.id}")
                         ) {
-                            Text(
-                                text = "+1 kg",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = EmeraldGreenDeep,
-                                fontWeight = FontWeight.ExtraBold,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 5.dp)
-                            )
+                            Box(
+                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "+1 kg",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = EmeraldGreenDeep,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
                         }
                     }
                 }
             }
 
-            // Bottom Price & Authentic Swiggy Instamart ADD / Stepper Button
+            // Bottom Price & ADD / Stepper Button
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = BarcodeAndReceiptUtils.formatRupees(product.sellingPrice),
-                        style = MaterialTheme.typography.titleLarge,
+                        style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onSurface,
-                        fontWeight = FontWeight.ExtraBold
+                        fontWeight = FontWeight.ExtraBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     Text(
                         text = if (isLoose) "per kg" else "per pack",
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
 
@@ -1277,7 +1318,7 @@ private fun QuickCommerceProductCard(
                             .clickable(onClick = onOpenLooseWeight)
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 11.dp),
+                            modifier = Modifier.padding(horizontal = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
@@ -1289,15 +1330,16 @@ private fun QuickCommerceProductCard(
                             )
                             Text(
                                 text = if (inCart != null) inCart.quantityLabel.substringBefore(" ") else "WEIGH",
-                                style = MaterialTheme.typography.labelLarge,
+                                style = MaterialTheme.typography.labelMedium,
                                 color = if (isInCart) Color.White else SaffronOrangeDeep,
-                                fontWeight = FontWeight.ExtraBold
+                                fontWeight = FontWeight.ExtraBold,
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
                     }
                 } else {
                     if (inCart == null) {
-                        // Authentic Swiggy White Card + Crisp Green Border ADD Button
                         Surface(
                             shape = RoundedCornerShape(12.dp),
                             color = Color.White,
@@ -1313,7 +1355,7 @@ private fun QuickCommerceProductCard(
                                 .clickable(onClick = onAddPack)
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 14.dp),
+                                modifier = Modifier.padding(horizontal = 12.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(3.dp)
                             ) {
@@ -1321,7 +1363,9 @@ private fun QuickCommerceProductCard(
                                     text = "ADD",
                                     style = MaterialTheme.typography.labelLarge,
                                     color = EmeraldGreenDeep,
-                                    fontWeight = FontWeight.ExtraBold
+                                    fontWeight = FontWeight.ExtraBold,
+                                    maxLines = 1,
+                                    softWrap = false
                                 )
                                 Icon(
                                     Icons.Rounded.Add,

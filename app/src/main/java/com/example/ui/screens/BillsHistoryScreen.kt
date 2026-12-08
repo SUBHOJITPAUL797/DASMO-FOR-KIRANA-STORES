@@ -50,6 +50,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.model.Bill
 import com.example.data.model.PaymentMethod
@@ -144,7 +145,7 @@ fun BillsHistoryScreen(
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
@@ -350,7 +351,7 @@ private fun BillHistoryCard(bill: Bill, onClick: () -> Unit) {
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(
@@ -386,12 +387,16 @@ private fun BillHistoryCard(bill: Bill, onClick: () -> Unit) {
                         Text(
                             text = "Bill #${bill.billNumber} • ${bill.customerName}",
                             style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                         Text(
                             text = BarcodeAndReceiptUtils.formatDateTime(bill.createdAt?.toDate() ?: Date()),
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -405,10 +410,12 @@ private fun BillHistoryCard(bill: Bill, onClick: () -> Unit) {
                     }
                 ) {
                     Text(
-                        text = if (isUdhaar) "UDHAAR DUE • SETTLE" else method.label,
+                        text = if (isUdhaar) "UDHAAR DUE" else method.label,
                         style = MaterialTheme.typography.labelSmall,
                         color = if (isUpi || isUdhaar) SaffronOrangeDeep else MaterialTheme.colorScheme.onSurfaceVariant,
                         fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        softWrap = false,
                         modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
                     )
                 }
@@ -452,10 +459,15 @@ private fun BillHistoryCard(bill: Bill, onClick: () -> Unit) {
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
                     Surface(
                         shape = RoundedCornerShape(8.dp),
                         color = if (bill.netProfit >= 0) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.errorContainer
@@ -465,6 +477,8 @@ private fun BillHistoryCard(bill: Bill, onClick: () -> Unit) {
                             style = MaterialTheme.typography.labelMedium,
                             color = if (bill.netProfit >= 0) EmeraldGreen else MaterialTheme.colorScheme.error,
                             fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                         )
                     }
@@ -478,6 +492,8 @@ private fun BillHistoryCard(bill: Bill, onClick: () -> Unit) {
                                 style = MaterialTheme.typography.labelMedium,
                                 color = SaffronOrangeDeep,
                                 fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                softWrap = false,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                             )
                         }
@@ -491,7 +507,9 @@ private fun BillHistoryCard(bill: Bill, onClick: () -> Unit) {
                     Text(
                         text = BarcodeAndReceiptUtils.formatRupees(bill.finalTotal),
                         style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.ExtraBold
+                        fontWeight = FontWeight.ExtraBold,
+                        maxLines = 1,
+                        softWrap = false
                     )
                     Icon(
                         Icons.AutoMirrored.Rounded.ArrowForward,

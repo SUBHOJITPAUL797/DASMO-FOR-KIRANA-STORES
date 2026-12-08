@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -49,6 +50,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.model.Bill
 import com.example.data.model.Product
@@ -97,18 +99,25 @@ fun ProfitInsightsScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 14.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
-                    Text("Daily & Order Profit", style = MaterialTheme.typography.headlineSmall)
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Real-time margins after bargain discounts",
+                        text = "Daily & Order Profit",
+                        style = MaterialTheme.typography.headlineSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "Live margins after discounts",
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     IconButton(
                         onClick = onOpenUpdateCenter,
                         modifier = Modifier
@@ -264,7 +273,7 @@ fun ProfitInsightsScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(14.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Row(
@@ -302,7 +311,9 @@ fun ProfitInsightsScreen(
                                 Text(
                                     text = "Inspect →",
                                     style = MaterialTheme.typography.labelLarge,
-                                    color = MaterialTheme.colorScheme.secondary
+                                    color = MaterialTheme.colorScheme.secondary,
+                                    maxLines = 1,
+                                    softWrap = false
                                 )
                             }
                         }
@@ -333,7 +344,7 @@ fun ProfitInsightsScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(14.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Row(
@@ -379,7 +390,9 @@ fun ProfitInsightsScreen(
                                 Text(
                                     text = if (isNewUpdate) "Update →" else "Check →",
                                     style = MaterialTheme.typography.labelLarge,
-                                    color = MaterialTheme.colorScheme.primary
+                                    color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 1,
+                                    softWrap = false
                                 )
                             }
                         }
@@ -423,21 +436,30 @@ fun ProfitInsightsScreen(
 
                                     lowStockItems.take(5).forEach { lowProd ->
                                         val isLoose = lowProd.parsedUnitType == com.example.data.model.ProductUnitType.LOOSE
+                                        val formattedStock = if (lowProd.stockQty % 1.0 == 0.0) {
+                                            lowProd.stockQty.toInt().toString()
+                                        } else {
+                                            String.format(Locale.US, "%.1f", lowProd.stockQty)
+                                        }
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
                                             Column(modifier = Modifier.weight(1f)) {
                                                 Text(
                                                     text = lowProd.name,
                                                     style = MaterialTheme.typography.bodyMedium,
-                                                    fontWeight = FontWeight.SemiBold
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
                                                 )
                                                 Text(
-                                                    text = "Only ${lowProd.stockQty} ${if (isLoose) "kg" else "packs"} left",
+                                                    text = "Only $formattedStock ${if (isLoose) "kg" else "pcs"} left",
                                                     style = MaterialTheme.typography.bodySmall,
-                                                    color = MaterialTheme.colorScheme.error
+                                                    color = MaterialTheme.colorScheme.error,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
                                                 )
                                             }
                                             Surface(
@@ -448,11 +470,13 @@ fun ProfitInsightsScreen(
                                                     .clickable { onQuickRestock(lowProd, 10.0) }
                                             ) {
                                                 Text(
-                                                    text = if (isLoose) "+ Restock 10 kg" else "+ Restock 10 Packs",
+                                                    text = if (isLoose) "+10 kg" else "+10 pcs",
                                                     style = MaterialTheme.typography.labelMedium,
                                                     color = Color.White,
                                                     fontWeight = FontWeight.Bold,
-                                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                                                    maxLines = 1,
+                                                    softWrap = false,
+                                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                                                 )
                                             }
                                         }
@@ -503,19 +527,24 @@ fun ProfitInsightsScreen(
                                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                             Row(
                                                 modifier = Modifier.fillMaxWidth(),
-                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                                                 verticalAlignment = Alignment.CenterVertically
                                             ) {
                                                 Text(
                                                     text = "${idx + 1}. $prodName",
                                                     style = MaterialTheme.typography.titleSmall,
-                                                    fontWeight = FontWeight.SemiBold
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f)
                                                 )
                                                 Text(
-                                                    text = "${BarcodeAndReceiptUtils.formatSignedRupees(totalProf)} profit (Sales ${BarcodeAndReceiptUtils.formatRupees(totalRev)})",
+                                                    text = "${BarcodeAndReceiptUtils.formatSignedRupees(totalProf)} • ${BarcodeAndReceiptUtils.formatRupees(totalRev)}",
                                                     style = MaterialTheme.typography.labelMedium,
                                                     color = if (totalProf >= 0) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.error,
-                                                    fontWeight = FontWeight.Bold
+                                                    fontWeight = FontWeight.Bold,
+                                                    maxLines = 1,
+                                                    softWrap = false
                                                 )
                                             }
                                             val ratio = (totalProf / maxProf).toFloat().coerceIn(0.08f, 1f)
@@ -596,14 +625,20 @@ fun ProfitInsightsScreen(
                                 )
                             },
                             shape = RoundedCornerShape(14.dp),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(48.dp)
+                                .heightIn(min = 48.dp)
                                 .testTag("share_day_end_report_button")
                         ) {
                             Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(8.dp))
-                            Text("Share Day-End Profit & Audit Summary")
+                            Text(
+                                text = "Share Day-End Profit & Audit Summary",
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
 
@@ -646,13 +681,15 @@ fun ProfitInsightsScreen(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .padding(14.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
                                             text = "Bill #${bill.billNumber} • ${bill.customerName}",
-                                            style = MaterialTheme.typography.titleSmall
+                                            style = MaterialTheme.typography.titleSmall,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                         Row(
                                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -711,8 +748,23 @@ private fun MetricPill(label: String, value: String, modifier: Modifier = Modifi
         modifier = modifier
     ) {
         Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
-            Text(label, style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.65f))
-            Text(value, style = MaterialTheme.typography.titleSmall, color = Color.White, fontWeight = FontWeight.Bold)
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodySmall,
+                color = Color.White.copy(alpha = 0.65f),
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = value,
+                style = MaterialTheme.typography.titleSmall,
+                color = Color.White,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }

@@ -181,5 +181,36 @@ class ExampleUnitTest {
         assertEquals(60.0, ticket.items.sumOf { it.lineSubtotal }, 0.01)
         assertEquals(55.0, ticket.totalAmount, 0.01)
     }
+
+    @Test
+    fun whatsAppBillText_and_shopLogoInitials_preserveExactShopNameAndDasmoBranding() {
+        val customShop = com.example.data.model.ShopProfile(
+            userId = "u1",
+            shopName = "SUBHOJIT's Kirana Store",
+            ownerName = "SUBHOJIT PAUL (BABAI)",
+            upiId = "subhojitpaul@upi",
+            phone = "8927408840"
+        )
+        val bill = com.example.data.model.Bill(
+            id = "b1",
+            userId = "u1",
+            billNumber = "KF-4821",
+            customerName = "Rohan Das",
+            paymentMethod = com.example.data.model.PaymentMethod.UPI.name,
+            subtotal = 150.0,
+            discountAmount = 10.0,
+            finalTotal = 140.0
+        )
+
+        val waText = BarcodeAndReceiptUtils.buildWhatsAppBillText(bill, customShop)
+        assertTrue(waText.contains("SUBHOJIT's Kirana Store"))
+        assertTrue(waText.contains("SUBHOJIT PAUL (BABAI)"))
+        assertTrue(waText.contains("8927408840"))
+        assertTrue(waText.contains("subhojitpaul@upi"))
+        assertTrue(waText.contains("Bill Generated with Dasmo KiranaFlow App"))
+
+        assertEquals("SK", com.example.util.ShopLogoGenerator.extractShopInitials("SUBHOJIT's Kirana Store"))
+        assertEquals("DK", com.example.util.ShopLogoGenerator.extractShopInitials("Dasmo KiranaFlow"))
+    }
 }
 

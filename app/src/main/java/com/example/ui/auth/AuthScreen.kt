@@ -67,7 +67,8 @@ import com.example.R
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AuthScreen(
-    onAuthSuccess: () -> Unit
+    onAuthSuccess: () -> Unit,
+    onContinueOfflineLocal: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -137,15 +138,16 @@ fun AuthScreen(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Storefront,
-                            contentDescription = "KiranaFlow store icon",
+                            contentDescription = "Dasmo KiranaFlow store icon",
                             tint = Color.White,
                             modifier = Modifier.size(24.dp)
                         )
                     }
                     Column {
                         Text(
-                            text = stringResource(R.string.app_name),
+                            text = "Dasmo ${stringResource(R.string.app_name)}",
                             style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.ExtraBold,
                             color = MaterialTheme.colorScheme.onBackground
                         )
                         Text(
@@ -191,7 +193,7 @@ fun AuthScreen(
                 Spacer(modifier = Modifier.height(10.dp))
 
                 Text(
-                    text = "Scan packaged items, weigh loose dal & grains by kg, gram or ₹, settle bargains fairly, and generate instant UPI QR & WhatsApp receipts.",
+                    text = "Scan packaged items, weigh loose dal & grains by kg, gram or ₹, design your custom shop logo, and send branded WhatsApp bills.",
                     style = MaterialTheme.typography.bodyLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -204,7 +206,7 @@ fun AuthScreen(
                 ) {
                     FeatureBadge(Icons.Rounded.QrCodeScanner, "Barcode & Custom Labels")
                     FeatureBadge(Icons.Rounded.Scale, "kg / g / ₹ Loose Billing")
-                    FeatureBadge(Icons.Rounded.QrCode2, "Instant UPI QR")
+                    FeatureBadge(Icons.Rounded.QrCode2, "Branded WhatsApp Bills")
                     FeatureBadge(Icons.Rounded.AutoGraph, "Daily Profit Insights")
                 }
             }
@@ -304,8 +306,32 @@ fun AuthScreen(
                         }
                     }
 
+                    if (onContinueOfflineLocal != null) {
+                        androidx.compose.material3.OutlinedButton(
+                            onClick = onContinueOfflineLocal,
+                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(50.dp)
+                                .testTag("continue_local_shop_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Storefront,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Continue with Local Shop POS (Offline)",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+
                     Text(
-                        text = "Sign in with Google for your shop identity & UPI settings. Inventory, custom barcodes & bills run offline in local device storage.",
+                        text = "Sign in with Google for cloud profile sync, or continue in Local Shop POS mode. Your shop name, custom logo, inventory, barcodes & bills save locally on your device.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

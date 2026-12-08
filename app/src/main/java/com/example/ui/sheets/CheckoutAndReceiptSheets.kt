@@ -9,14 +9,17 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -69,6 +72,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.model.Bill
 import com.example.data.model.CartSummary
@@ -139,7 +143,8 @@ fun CartCheckoutSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = MaterialTheme.colorScheme.surface
+        containerColor = MaterialTheme.colorScheme.surface,
+        modifier = Modifier.statusBarsPadding()
     ) {
         Column(
             modifier = Modifier
@@ -154,20 +159,29 @@ fun CartCheckoutSheet(
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("Live Bill & Checkout", style = MaterialTheme.typography.headlineSmall)
                     Text(
-                        text = "${summary.lines.size} items • Est. profit ${BarcodeAndReceiptUtils.formatRupees(summary.netProfit)}",
+                        text = "Live Bill & Checkout",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.ExtraBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "${summary.lines.size} items • Est. profit ${BarcodeAndReceiptUtils.formatSignedRupees(summary.netProfit)}",
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.secondary
+                        color = MaterialTheme.colorScheme.secondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     TextButton(
                         onClick = { onParkCart(customerName) },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                         modifier = Modifier.testTag("checkout_park_cart_button")
                     ) {
                         Icon(
@@ -176,16 +190,28 @@ fun CartCheckoutSheet(
                             tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(16.dp)
                         )
-                        Spacer(Modifier.width(4.dp))
-                        Text("Hold", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.width(3.dp))
+                        Text(
+                            text = "Hold",
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false
+                        )
                     }
                     TextButton(
                         onClick = onClearCart,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                         modifier = Modifier.testTag("clear_cart_button")
                     ) {
-                        Text("Clear", color = MaterialTheme.colorScheme.error)
+                        Text(
+                            text = "Clear",
+                            color = MaterialTheme.colorScheme.error,
+                            maxLines = 1,
+                            softWrap = false
+                        )
                     }
-                    IconButton(onClick = onDismiss, modifier = Modifier.size(48.dp)) {
+                    IconButton(onClick = onDismiss, modifier = Modifier.size(44.dp)) {
                         Icon(Icons.Rounded.Close, contentDescription = "Close bill")
                     }
                 }
@@ -632,21 +658,24 @@ fun CartCheckoutSheet(
                     },
                     contentColor = Color.White
                 ),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(56.dp)
+                    .heightIn(min = 54.dp)
                     .testTag("complete_bill_button")
             ) {
                 Icon(Icons.Rounded.CheckCircle, contentDescription = null, modifier = Modifier.size(20.dp))
                 Spacer(Modifier.width(8.dp))
                 Text(
                     text = when (paymentMethod) {
-                        PaymentMethod.UPI -> "Payment Received • Generate Bill (${BarcodeAndReceiptUtils.formatRupees(summary.finalTotal)})"
-                        PaymentMethod.CASH -> "Collect Cash • Generate Bill (${BarcodeAndReceiptUtils.formatRupees(summary.finalTotal)})"
-                        PaymentMethod.UDHAAR -> "Save to Udhaar Khata (${BarcodeAndReceiptUtils.formatRupees(summary.finalTotal)})"
+                        PaymentMethod.UPI -> "Paid via UPI • Save Bill (${BarcodeAndReceiptUtils.formatRupees(summary.finalTotal)})"
+                        PaymentMethod.CASH -> "Cash Collected • Save Bill (${BarcodeAndReceiptUtils.formatRupees(summary.finalTotal)})"
+                        PaymentMethod.UDHAAR -> "Save Udhaar Due (${BarcodeAndReceiptUtils.formatRupees(summary.finalTotal)})"
                     },
                     style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.ExtraBold
+                    fontWeight = FontWeight.ExtraBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
         }
@@ -665,6 +694,8 @@ private fun PaymentModeChip(
         shape = RoundedCornerShape(14.dp),
         color = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceVariant,
         modifier = modifier
+            .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(14.dp))
             .border(
                 width = if (selected) 1.5.dp else 1.dp,
                 color = if (selected) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.outline,
@@ -673,7 +704,7 @@ private fun PaymentModeChip(
             .clickable(onClick = onClick)
     ) {
         Row(
-            modifier = Modifier.padding(vertical = 14.dp, horizontal = 12.dp),
+            modifier = Modifier.padding(vertical = 12.dp, horizontal = 8.dp),
             horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -681,13 +712,17 @@ private fun PaymentModeChip(
                 imageVector = icon,
                 contentDescription = null,
                 tint = if (selected) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(18.dp)
+                modifier = Modifier.size(16.dp)
             )
-            Spacer(Modifier.width(6.dp))
+            Spacer(Modifier.width(4.dp))
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelLarge,
-                color = if (selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.SemiBold,
+                color = if (selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }
@@ -698,17 +733,25 @@ private fun PaymentModeChip(
 fun BillReceiptSheet(
     bill: Bill,
     shopProfile: ShopProfile?,
+    customLogoBitmap: android.graphics.Bitmap? = null,
     onSettleUdhaar: (PaymentMethod) -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
+    val effectiveShop = remember(shopProfile, bill.userId) {
+        BarcodeAndReceiptUtils.resolveEffectiveShopProfile(context, shopProfile, bill.userId)
+    }
+    val activeLogo = remember(customLogoBitmap, effectiveShop) {
+        customLogoBitmap ?: com.example.util.ShopLogoGenerator.loadActiveShopOrAppLogoBitmap(context, effectiveShop)
+    }
     val items = remember(bill) { bill.parsedItems() }
     val isUdhaar = bill.parsedPaymentMethod == PaymentMethod.UDHAAR
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = MaterialTheme.colorScheme.surface
+        containerColor = MaterialTheme.colorScheme.surface,
+        modifier = Modifier.statusBarsPadding()
     ) {
         Column(
             modifier = Modifier
@@ -773,16 +816,23 @@ fun BillReceiptSheet(
                                     onDismiss()
                                 },
                                 shape = RoundedCornerShape(12.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = MaterialTheme.colorScheme.secondary,
                                     contentColor = Color.White
                                 ),
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(46.dp)
+                                    .heightIn(min = 48.dp)
                                     .testTag("settle_udhaar_cash_button")
                             ) {
-                                Text("Mark Paid (Cash)", fontWeight = FontWeight.Bold)
+                                Text(
+                                    text = "Paid (Cash)",
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                             Button(
                                 onClick = {
@@ -790,23 +840,30 @@ fun BillReceiptSheet(
                                     onDismiss()
                                 },
                                 shape = RoundedCornerShape(12.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = MaterialTheme.colorScheme.primary,
                                     contentColor = Color.White
                                 ),
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(46.dp)
+                                    .heightIn(min = 48.dp)
                                     .testTag("settle_udhaar_upi_button")
                             ) {
-                                Text("Mark Paid (UPI)", fontWeight = FontWeight.Bold)
+                                Text(
+                                    text = "Paid (UPI)",
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                         }
                     }
                 }
             }
 
-            // Thermal-style Receipt Card
+            // Thermal-style Receipt Card with Shop Logo + Dasmo KiranaFlow Branding
             Surface(
                 shape = RoundedCornerShape(20.dp),
                 color = Color.White,
@@ -819,12 +876,43 @@ fun BillReceiptSheet(
                     modifier = Modifier.padding(18.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text(
-                        text = shopProfile?.shopName ?: "KiranaFlow Store",
-                        style = MaterialTheme.typography.titleLarge,
-                        color = Color(0xFF111827),
-                        fontWeight = FontWeight.Bold
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (activeLogo != null) {
+                            Image(
+                                bitmap = activeLogo.asImageBitmap(),
+                                contentDescription = "${effectiveShop.shopName} logo",
+                                modifier = Modifier
+                                    .size(54.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = effectiveShop.shopName.ifBlank { "My Kirana Store" },
+                                style = MaterialTheme.typography.titleLarge,
+                                color = Color(0xFF111827),
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                            if (effectiveShop.ownerName.isNotBlank() && !effectiveShop.ownerName.equals("Shopkeeper", ignoreCase = true)) {
+                                Text(
+                                    text = "Prop: ${effectiveShop.ownerName}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color(0xFF4B5563)
+                                )
+                            }
+                            if (effectiveShop.phone.isNotBlank()) {
+                                Text(
+                                    text = "Ph: ${effectiveShop.phone}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color(0xFF4B5563)
+                                )
+                            }
+                        }
+                    }
                     Text(
                         text = "Bill #${bill.billNumber} • ${BarcodeAndReceiptUtils.formatDateTime(bill.createdAt?.toDate() ?: Date())}",
                         style = MaterialTheme.typography.labelSmall,
@@ -900,6 +988,39 @@ fun BillReceiptSheet(
                             fontWeight = FontWeight.Bold
                         )
                     }
+
+                    // Official Company Branding Banner on Receipt Card
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = Color(0xFFFFF5ED),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 6.dp)
+                            .border(1.dp, Color(0xFFFF5200).copy(alpha = 0.45f), RoundedCornerShape(10.dp))
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(
+                                text = "★ Bill Generated with Dasmo KiranaFlow App ★",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color(0xFFE44600),
+                                fontWeight = FontWeight.ExtraBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "Smart Kirana POS • Instant Barcode Stickers & UPI Billing",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color(0xFF4B5563),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
                 }
             }
 
@@ -934,51 +1055,62 @@ fun BillReceiptSheet(
             ) {
                 Button(
                     onClick = {
-                        BarcodeAndReceiptUtils.shareBillReceipt(context, bill, shopProfile, preferWhatsApp = true)
+                        BarcodeAndReceiptUtils.shareBillReceipt(context, bill, effectiveShop, preferWhatsApp = true)
                     },
                     shape = RoundedCornerShape(14.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = Color(0xFF25D366),
                         contentColor = Color.White
                     ),
                     modifier = Modifier
-                        .weight(1f)
-                        .height(52.dp)
+                        .weight(1.2f)
+                        .heightIn(min = 50.dp)
                         .testTag("share_whatsapp_bill_button")
                 ) {
                     Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text(if (isUdhaar) "WhatsApp Reminder" else "WhatsApp")
+                    Text(
+                        text = if (isUdhaar) "Send Reminder" else "WhatsApp",
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
 
                 OutlinedButton(
                     onClick = {
-                        BarcodeAndReceiptUtils.printThermalReceipt(context, bill, shopProfile)
+                        BarcodeAndReceiptUtils.printThermalReceipt(context, bill, effectiveShop)
                     },
                     shape = RoundedCornerShape(14.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
                     modifier = Modifier
-                        .weight(1f)
-                        .height(52.dp)
+                        .weight(0.9f)
+                        .heightIn(min = 50.dp)
                         .testTag("print_thermal_bill_button")
                 ) {
                     Icon(Icons.Rounded.Print, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Print")
+                    Text(
+                        text = "Print",
+                        maxLines = 1,
+                        softWrap = false
+                    )
                 }
             }
 
             OutlinedButton(
                 onClick = {
-                    BarcodeAndReceiptUtils.shareBillReceipt(context, bill, shopProfile, preferWhatsApp = false)
+                    BarcodeAndReceiptUtils.shareBillReceipt(context, bill, effectiveShop, preferWhatsApp = false)
                 },
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(48.dp)
+                    .heightIn(min = 48.dp)
             ) {
                 Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
-                Text("Share via Other Apps")
+                Text("Share via Other Apps", maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
     }
@@ -988,9 +1120,11 @@ fun BillReceiptSheet(
 @Composable
 fun ShopSettingsSheet(
     profile: ShopProfile?,
+    customLogoBitmap: android.graphics.Bitmap? = null,
     updateState: AppUpdateCheckState,
     installedVersion: String,
     onSave: (shopName: String, ownerName: String, upiId: String, phone: String) -> Unit,
+    onOpenLogoStudio: () -> Unit = {},
     onOpenUpdateCenter: () -> Unit,
     onExportBackup: () -> Unit,
     onImportBackup: () -> Unit,
@@ -998,15 +1132,24 @@ fun ShopSettingsSheet(
     onWipeLocalAndSignOut: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    var shopName by remember(profile) { mutableStateOf(profile?.shopName ?: "My Kirana Store") }
-    var ownerName by remember(profile) { mutableStateOf(profile?.ownerName ?: "Shopkeeper") }
-    var upiId by remember(profile) { mutableStateOf(profile?.upiId ?: "") }
-    var phone by remember(profile) { mutableStateOf(profile?.phone ?: "") }
+    val context = LocalContext.current
+    val resolvedProfile = remember(profile) {
+        BarcodeAndReceiptUtils.resolveEffectiveShopProfile(context, profile)
+    }
+    val logoPreview = remember(customLogoBitmap, resolvedProfile) {
+        customLogoBitmap ?: com.example.util.ShopLogoGenerator.loadActiveShopOrAppLogoBitmap(context, resolvedProfile)
+    }
+
+    var shopName by remember(resolvedProfile.shopName) { mutableStateOf(resolvedProfile.shopName) }
+    var ownerName by remember(resolvedProfile.ownerName) { mutableStateOf(resolvedProfile.ownerName) }
+    var upiId by remember(resolvedProfile.upiId) { mutableStateOf(resolvedProfile.upiId) }
+    var phone by remember(resolvedProfile.phone) { mutableStateOf(resolvedProfile.phone) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = MaterialTheme.colorScheme.surface
+        containerColor = MaterialTheme.colorScheme.surface,
+        modifier = Modifier.statusBarsPadding()
     ) {
         Column(
             modifier = Modifier
@@ -1023,19 +1166,98 @@ fun ShopSettingsSheet(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("Shop & UPI Settings", style = MaterialTheme.typography.headlineSmall)
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Shop & Branding Settings",
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                    Text(
+                        text = "Dasmo KiranaFlow POS • Instant WhatsApp Bill Branding",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
                 IconButton(onClick = onDismiss, modifier = Modifier.size(48.dp)) {
                     Icon(Icons.Rounded.Close, contentDescription = "Close")
+                }
+            }
+
+            // Custom Shop Logo Maker & Smart BG Remover Card
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(
+                        1.dp,
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
+                        RoundedCornerShape(18.dp)
+                    )
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (logoPreview != null) {
+                        Image(
+                            bitmap = logoPreview.asImageBitmap(),
+                            contentDescription = "Active shop logo preview",
+                            modifier = Modifier
+                                .size(62.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(Color.White)
+                                .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(14.dp))
+                        )
+                    }
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = "Shop Logo Studio & BG Remover",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Upload your logo photo with Smart Background Remover or design a custom emblem for WhatsApp bills.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Button(
+                            onClick = onOpenLogoStudio,
+                            shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                            modifier = Modifier
+                                .padding(top = 4.dp)
+                                .heightIn(min = 42.dp)
+                                .testTag("open_logo_studio_button")
+                        ) {
+                            Text(
+                                text = "Design / Upload Logo",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.ExtraBold,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
                 }
             }
 
             OutlinedTextField(
                 value = shopName,
                 onValueChange = { shopName = it },
-                label = { Text("Shop Name") },
+                label = { Text("Shop Name (Shown on WhatsApp Bills & Stickers)") },
                 singleLine = true,
                 shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("settings_shop_name_input")
             )
 
             OutlinedTextField(
@@ -1044,7 +1266,9 @@ fun ShopSettingsSheet(
                 label = { Text("Owner Name") },
                 singleLine = true,
                 shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("settings_owner_name_input")
             )
 
             OutlinedTextField(
@@ -1054,7 +1278,9 @@ fun ShopSettingsSheet(
                 placeholder = { Text("e.g. myshop@okicici") },
                 singleLine = true,
                 shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("settings_upi_id_input")
             )
 
             OutlinedTextField(
@@ -1064,13 +1290,15 @@ fun ShopSettingsSheet(
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                 singleLine = true,
                 shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("settings_phone_input")
             )
 
             Button(
                 onClick = {
                     if (shopName.isNotBlank() && ownerName.isNotBlank()) {
-                        onSave(shopName, ownerName, upiId, phone)
+                        onSave(shopName.trim(), ownerName.trim(), upiId.trim(), phone.trim())
                         onDismiss()
                     }
                 },
@@ -1081,7 +1309,7 @@ fun ShopSettingsSheet(
                     .height(52.dp)
                     .testTag("save_shop_settings_button")
             ) {
-                Text("Save Settings")
+                Text("Save Settings", fontWeight = FontWeight.ExtraBold)
             }
 
             // In-App Update System Entry Card
@@ -1102,7 +1330,7 @@ fun ShopSettingsSheet(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(14.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Row(
@@ -1116,7 +1344,7 @@ fun ShopSettingsSheet(
                             tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(22.dp)
                         )
-                        Column {
+                        Column(modifier = Modifier.weight(1f)) {
                             val available = updateState as? AppUpdateCheckState.UpdateAvailable
                             Text(
                                 text = if (available != null) {
@@ -1125,7 +1353,9 @@ fun ShopSettingsSheet(
                                     "App Updates (v$installedVersion)"
                                 },
                                 style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                             Text(
                                 text = if (available != null) {
@@ -1134,7 +1364,9 @@ fun ShopSettingsSheet(
                                     "Check for latest features & improvements"
                                 },
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
@@ -1142,7 +1374,9 @@ fun ShopSettingsSheet(
                         text = "Check →",
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.primary,
-                        fontWeight = FontWeight.Bold
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
             }
@@ -1181,30 +1415,46 @@ fun ShopSettingsSheet(
                         Button(
                             onClick = onExportBackup,
                             shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = MaterialTheme.colorScheme.secondary,
                                 contentColor = Color.White
                             ),
                             modifier = Modifier
                                 .weight(1f)
-                                .height(46.dp)
+                                .heightIn(min = 48.dp)
                                 .testTag("export_local_backup_button")
                         ) {
                             Icon(Icons.Rounded.CloudDownload, contentDescription = null, modifier = Modifier.size(17.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Export Backup")
+                            Text(
+                                text = "Export File",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                         OutlinedButton(
                             onClick = onImportBackup,
                             shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
                             modifier = Modifier
                                 .weight(1f)
-                                .height(46.dp)
+                                .heightIn(min = 48.dp)
                                 .testTag("import_local_backup_button")
                         ) {
                             Icon(Icons.Rounded.CloudUpload, contentDescription = null, modifier = Modifier.size(17.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Restore File")
+                            Text(
+                                text = "Restore File",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
                 }
@@ -1228,10 +1478,10 @@ fun ShopSettingsSheet(
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(48.dp)
+                    .heightIn(min = 48.dp)
                     .testTag("sign_out_button")
             ) {
-                Text("Sign Out (Keep Local Items)")
+                Text("Sign Out (Keep Local Items)", maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
 
             OutlinedButton(
@@ -1240,10 +1490,10 @@ fun ShopSettingsSheet(
                 colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(48.dp)
+                    .heightIn(min = 48.dp)
                     .testTag("wipe_local_sign_out_button")
             ) {
-                Text("Erase Local Device Data & Sign Out")
+                Text("Erase Local Device Data & Sign Out", maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
     }

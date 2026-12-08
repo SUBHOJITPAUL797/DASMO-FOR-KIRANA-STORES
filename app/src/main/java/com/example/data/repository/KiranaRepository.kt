@@ -46,13 +46,15 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 
 class KiranaRepository(
-    private val db: FirebaseFirestore,
+    private val db: FirebaseFirestore?,
     private val localDao: KiranaDao,
-    private val auth: FirebaseAuth = Firebase.auth
+    private val context: Context? = null,
+    private val auth: FirebaseAuth? = runCatching { Firebase.auth }.getOrNull()
 ) {
-    private fun requireUserId(): String =
-        auth.currentUser?.uid
-            ?: throw IllegalStateException("User must be signed in with Google first.")
+    private fun requireUserId(fallbackUserId: String? = null): String =
+        auth?.currentUser?.uid
+            ?: fallbackUserId?.takeIf { it.isNotBlank() }
+            ?: throw IllegalStateException("User must be signed in first.")
 
     private fun newLocalLog(
         uid: String,
@@ -73,19 +75,43 @@ class KiranaRepository(
         createdAtMillis = nowMillis
     )
 
-    // Minimal necessary cloud profile (Account identity, Shop name, UPI ID)
+    // Minimal necessary cloud + local profile (Account identity, Shop name, UPI ID, Phone)
     fun observeProfile(userId: String): Flow<ShopProfile?> = flow {
-        val uid = requireUserId()
-        check(uid == userId) { "Authenticated user mismatch." }
+        val localInitial = loadLocalProfile(context, userId, auth?.currentUser?.displayName)
+        emit(localInitial)
+
+        val uid = auth?.currentUser?.uid ?: userId
+        val firestore = db
+        if (firestore == null || auth?.currentUser == null) {
+            return@flow
+        }
         val path = "users/$uid"
         emitAll(
-            db.collection("users").document(uid)
+            firestore.collection("users").document(uid)
                 .snapshots()
                 .map { snapshot ->
-                    snapshot.toObject(
+                    val remote = snapshot.toObject(
                         ShopProfile::class.java,
                         DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
                     )
+                    val latestLocal = loadLocalProfile(context, uid, auth?.currentUser?.displayName)
+                    if (remote != null && remote.shopName.isNotBlank()) {
+                        saveLocalProfile(
+                            context = context,
+                            userId = uid,
+                            shopName = remote.shopName,
+                            ownerName = remote.ownerName.ifBlank { latestLocal.ownerName },
+                            upiId = remote.upiId.ifBlank { latestLocal.upiId },
+                            phone = remote.phone.ifBlank { latestLocal.phone }
+                        )
+                        remote.copy(
+                            ownerName = remote.ownerName.ifBlank { latestLocal.ownerName },
+                            upiId = remote.upiId.ifBlank { latestLocal.upiId },
+                            phone = remote.phone.ifBlank { latestLocal.phone }
+                        )
+                    } else {
+                        latestLocal
+                    }
                 }
                 .catch { error ->
                     val firestoreError = generateSequence(error) { it.cause }
@@ -93,10 +119,10 @@ class KiranaRepository(
                         .firstOrNull()
                     if (firestoreError == null && error is CancellationException) throw error
                     val exceptionToLog = firestoreError ?: (error as? Exception)
-                    if (exceptionToLog != null && auth.currentUser?.uid == uid) {
+                    if (exceptionToLog != null && auth?.currentUser?.uid == uid) {
                         handleFirestoreError(exceptionToLog, OperationType.GET, path)
                     }
-                    throw error
+                    emit(loadLocalProfile(context, uid, auth?.currentUser?.displayName))
                 }
         )
     }
@@ -104,52 +130,76 @@ class KiranaRepository(
     suspend fun ensureProfileInitialized(userId: String, displayName: String?): Result<Unit> {
         val path = "users/$userId"
         return try {
-            val uid = requireUserId()
-            check(uid == userId) { "Authenticated user mismatch." }
-            val docRef = db.collection("users").document(uid)
-            val existing = docRef.get().await()
-            if (!existing.exists()) {
-                val safeOwner = (displayName?.trim().takeIf { !it.isNullOrBlank() } ?: "Shopkeeper").take(60)
-                val safeShop = "${safeOwner.substringBefore(" ")}'s Kirana Store".take(60)
-                docRef.set(
-                    mapOf(
-                        "userId" to uid,
-                        "shopName" to safeShop,
-                        "ownerName" to safeOwner,
-                        "upiId" to "",
-                        "phone" to "",
-                        "createdAt" to FieldValue.serverTimestamp(),
-                        "updatedAt" to FieldValue.serverTimestamp()
+            val uid = auth?.currentUser?.uid ?: userId
+            val localProfile = loadLocalProfile(context, uid, displayName)
+            saveLocalProfile(
+                context = context,
+                userId = uid,
+                shopName = localProfile.shopName,
+                ownerName = localProfile.ownerName,
+                upiId = localProfile.upiId,
+                phone = localProfile.phone
+            )
+
+            val firestore = db
+            if (firestore != null && auth?.currentUser != null) {
+                val docRef = firestore.collection("users").document(uid)
+                val existing = docRef.get().await()
+                if (!existing.exists()) {
+                    docRef.set(
+                        mapOf(
+                            "userId" to uid,
+                            "shopName" to localProfile.shopName,
+                            "ownerName" to localProfile.ownerName,
+                            "upiId" to localProfile.upiId,
+                            "phone" to localProfile.phone,
+                            "createdAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                    localDao.insertLog(
+                        newLocalLog(
+                            uid = uid,
+                            eventType = AuditEventType.SESSION_SYNC,
+                            title = "Shop account initialized",
+                            details = "Profile synced; inventory, bills & profits stored locally on device",
+                            amount = 0.0,
+                            refId = uid
+                        )
                     )
-                ).await()
-                localDao.insertLog(
-                    newLocalLog(
-                        uid = uid,
-                        eventType = AuditEventType.SESSION_SYNC,
-                        title = "Shop account initialized",
-                        details = "Profile synced; inventory, bills & profits stored locally on device",
-                        amount = 0.0,
-                        refId = uid
+                } else {
+                    val remote = existing.toObject(
+                        ShopProfile::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
                     )
-                )
-            } else {
-                localDao.insertLog(
-                    newLocalLog(
-                        uid = uid,
-                        eventType = AuditEventType.SESSION_SYNC,
-                        title = "Account verified • Local POS active",
-                        details = "Shop profile synced; POS catalog & bills running from device storage",
-                        amount = 0.0,
-                        refId = uid
+                    if (remote != null && remote.shopName.isNotBlank()) {
+                        saveLocalProfile(
+                            context = context,
+                            userId = uid,
+                            shopName = remote.shopName,
+                            ownerName = remote.ownerName.ifBlank { localProfile.ownerName },
+                            upiId = remote.upiId.ifBlank { localProfile.upiId },
+                            phone = remote.phone.ifBlank { localProfile.phone }
+                        )
+                    }
+                    localDao.insertLog(
+                        newLocalLog(
+                            uid = uid,
+                            eventType = AuditEventType.SESSION_SYNC,
+                            title = "Account verified • Local POS active",
+                            details = "Shop profile synced; POS catalog & bills running from device storage",
+                            amount = 0.0,
+                            refId = uid
+                        )
                     )
-                )
+                }
             }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, path)
-            Result.failure(e)
+            Result.success(Unit)
         }
     }
 
@@ -161,41 +211,24 @@ class KiranaRepository(
         phone: String
     ): Result<Unit> {
         val path = "users/$userId"
-        return try {
-            val uid = requireUserId()
-            check(uid == userId) { "Authenticated user mismatch." }
-            val cleanShop = shopName.trim().take(60)
-            val cleanOwner = ownerName.trim().take(60)
-            val cleanUpi = upiId.trim().take(80)
-            val cleanPhone = phone.trim().take(20)
-            require(cleanShop.isNotBlank()) { "Shop name cannot be empty." }
-            require(cleanOwner.isNotBlank()) { "Owner name cannot be empty." }
+        val cleanShop = shopName.trim().take(60)
+        val cleanOwner = ownerName.trim().take(60)
+        val cleanUpi = upiId.trim().take(80)
+        val cleanPhone = phone.trim().take(20)
+        if (cleanShop.isBlank()) return Result.failure(IllegalArgumentException("Shop name cannot be empty."))
+        if (cleanOwner.isBlank()) return Result.failure(IllegalArgumentException("Owner name cannot be empty."))
 
-            val docRef = db.collection("users").document(uid)
-            val snap = docRef.get().await()
-            if (!snap.exists()) {
-                docRef.set(
-                    mapOf(
-                        "userId" to uid,
-                        "shopName" to cleanShop,
-                        "ownerName" to cleanOwner,
-                        "upiId" to cleanUpi,
-                        "phone" to cleanPhone,
-                        "createdAt" to FieldValue.serverTimestamp(),
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                ).await()
-            } else {
-                docRef.update(
-                    mapOf(
-                        "shopName" to cleanShop,
-                        "ownerName" to cleanOwner,
-                        "upiId" to cleanUpi,
-                        "phone" to cleanPhone,
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                ).await()
-            }
+        val uid = auth?.currentUser?.uid ?: userId
+        // Always persist locally immediately so bills, WhatsApp receipts & top header update right away
+        saveLocalProfile(
+            context = context,
+            userId = uid,
+            shopName = cleanShop,
+            ownerName = cleanOwner,
+            upiId = cleanUpi,
+            phone = cleanPhone
+        )
+        runCatching {
             localDao.insertLog(
                 newLocalLog(
                     uid = uid,
@@ -206,12 +239,44 @@ class KiranaRepository(
                     refId = uid
                 )
             )
+        }
+
+        return try {
+            val firestore = db
+            if (firestore != null && auth?.currentUser != null) {
+                val docRef = firestore.collection("users").document(uid)
+                val snap = docRef.get().await()
+                if (!snap.exists()) {
+                    docRef.set(
+                        mapOf(
+                            "userId" to uid,
+                            "shopName" to cleanShop,
+                            "ownerName" to cleanOwner,
+                            "upiId" to cleanUpi,
+                            "phone" to cleanPhone,
+                            "createdAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                } else {
+                    docRef.update(
+                        mapOf(
+                            "shopName" to cleanShop,
+                            "ownerName" to cleanOwner,
+                            "upiId" to cleanUpi,
+                            "phone" to cleanPhone,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, path)
-            Result.failure(e)
+            // Return success since local device storage was already updated
+            Result.success(Unit)
         }
     }
 
@@ -231,7 +296,7 @@ class KiranaRepository(
         stockQty: Double
     ): Result<String> {
         return try {
-            val uid = requireUserId()
+            val uid = requireUserId(userId)
             check(uid == userId) { "Authenticated user mismatch." }
 
             val cleanName = name.trim().take(80)
@@ -283,7 +348,7 @@ class KiranaRepository(
 
     suspend fun deleteProduct(userId: String, product: Product): Result<Unit> {
         return try {
-            val uid = requireUserId()
+            val uid = requireUserId(userId)
             check(uid == userId) { "Authenticated user mismatch." }
             require(product.id.isNotBlank()) { "Product ID required." }
             val log = newLocalLog(
@@ -305,7 +370,7 @@ class KiranaRepository(
 
     suspend fun seedStarterCatalog(userId: String): Result<Unit> {
         return try {
-            val uid = requireUserId()
+            val uid = requireUserId(userId)
             check(uid == userId) { "Authenticated user mismatch." }
             val now = System.currentTimeMillis()
             val starterItems = listOf(
@@ -446,7 +511,7 @@ class KiranaRepository(
         summary: CartSummary
     ): Result<Bill> {
         return try {
-            val uid = requireUserId()
+            val uid = requireUserId(userId)
             check(uid == userId) { "Authenticated user mismatch." }
             require(summary.lines.isNotEmpty() && summary.lines.size <= 50) {
                 "Bill must contain between 1 and 50 line items."
@@ -552,7 +617,7 @@ class KiranaRepository(
         selections: List<StickerPrintSelection>
     ) {
         try {
-            val uid = requireUserId()
+            val uid = requireUserId(userId)
             if (uid != userId) return
             val totalCopies = selections.sumOf { it.copies }
             if (totalCopies <= 0) return
@@ -579,7 +644,7 @@ class KiranaRepository(
         deltaQty: Double
     ): Result<Double> {
         return try {
-            val uid = requireUserId()
+            val uid = requireUserId(userId)
             check(uid == userId) { "Authenticated user mismatch." }
             val existing = localDao.getProductById(uid, product.id)
                 ?: return Result.failure(IllegalArgumentException("Product not found"))
@@ -609,7 +674,7 @@ class KiranaRepository(
         settledVia: PaymentMethod
     ): Result<Unit> {
         return try {
-            val uid = requireUserId()
+            val uid = requireUserId(userId)
             check(uid == userId) { "Authenticated user mismatch." }
             require(settledVia != PaymentMethod.UDHAAR) { "Select Cash or UPI QR to settle due bill." }
             val now = System.currentTimeMillis()
@@ -636,7 +701,7 @@ class KiranaRepository(
 
     suspend fun exportLocalBackupJson(userId: String): Result<String> {
         return try {
-            val uid = requireUserId()
+            val uid = requireUserId(userId)
             check(uid == userId) { "Authenticated user mismatch." }
             val products = localDao.getAllProductsForUser(uid)
             val bills = localDao.getAllBillsForUser(uid)
@@ -716,7 +781,7 @@ class KiranaRepository(
 
     suspend fun importLocalBackupJson(userId: String, rawJson: String): Result<String> {
         return try {
-            val uid = requireUserId()
+            val uid = requireUserId(userId)
             check(uid == userId) { "Authenticated user mismatch." }
             val root = org.json.JSONObject(rawJson)
             val now = System.currentTimeMillis()
@@ -811,8 +876,66 @@ class KiranaRepository(
 
     companion object {
         private const val TAG = "KiranaRepository"
+        private const val PREFS_SHOP_PROFILE = "kiranaflow_shop_profile_prefs"
 
-        fun createConfiguredFirestore(context: Context): FirebaseFirestore {
+        fun loadLocalProfile(
+            context: Context?,
+            userId: String,
+            displayName: String? = null
+        ): ShopProfile {
+            val safeOwnerDefault = (displayName?.trim()?.takeIf { it.isNotBlank() } ?: "Shopkeeper").take(60)
+            val safeShopDefault = "${safeOwnerDefault.substringBefore(" ")}'s Kirana Store".take(60)
+            if (context == null) {
+                return ShopProfile(
+                    userId = userId,
+                    shopName = safeShopDefault,
+                    ownerName = safeOwnerDefault,
+                    upiId = "",
+                    phone = ""
+                )
+            }
+            val prefs = context.applicationContext.getSharedPreferences(PREFS_SHOP_PROFILE, Context.MODE_PRIVATE)
+            val savedShop = prefs.getString("shop_name_$userId", null)
+                ?: prefs.getString("shop_name_latest", null)
+            val savedOwner = prefs.getString("owner_name_$userId", null)
+                ?: prefs.getString("owner_name_latest", null)
+            val savedUpi = prefs.getString("upi_id_$userId", null)
+                ?: prefs.getString("upi_id_latest", null)
+            val savedPhone = prefs.getString("phone_$userId", null)
+                ?: prefs.getString("phone_latest", null)
+
+            return ShopProfile(
+                userId = userId,
+                shopName = savedShop?.takeIf { it.isNotBlank() } ?: safeShopDefault,
+                ownerName = savedOwner?.takeIf { it.isNotBlank() } ?: safeOwnerDefault,
+                upiId = savedUpi.orEmpty(),
+                phone = savedPhone.orEmpty()
+            )
+        }
+
+        fun saveLocalProfile(
+            context: Context?,
+            userId: String,
+            shopName: String,
+            ownerName: String,
+            upiId: String,
+            phone: String
+        ) {
+            if (context == null) return
+            val prefs = context.applicationContext.getSharedPreferences(PREFS_SHOP_PROFILE, Context.MODE_PRIVATE)
+            prefs.edit()
+                .putString("shop_name_$userId", shopName.trim())
+                .putString("owner_name_$userId", ownerName.trim())
+                .putString("upi_id_$userId", upiId.trim())
+                .putString("phone_$userId", phone.trim())
+                .putString("shop_name_latest", shopName.trim())
+                .putString("owner_name_latest", ownerName.trim())
+                .putString("upi_id_latest", upiId.trim())
+                .putString("phone_latest", phone.trim())
+                .apply()
+        }
+
+        fun createConfiguredFirestore(context: Context): FirebaseFirestore? = try {
             val databaseId = context.applicationContext.getString(R.string.firestore_database_id)
             val db = FirebaseFirestore.getInstance(databaseId)
             try {
@@ -822,7 +945,10 @@ class KiranaRepository(
             } catch (_: IllegalStateException) {
                 // Settings already applied on this Firestore instance
             }
-            return db
+            db
+        } catch (e: Exception) {
+            Log.w(TAG, "Firestore unavailable, running in local device storage mode: ${e.message}")
+            null
         }
 
         suspend fun clearLocalDeviceData(
@@ -833,8 +959,15 @@ class KiranaRepository(
         ) {
             try {
                 BarcodeAndReceiptUtils.clearCachedShareFiles(context)
-                if (wipeRoomRecords && localDao != null && !userId.isNullOrBlank()) {
-                    localDao.clearAllUserData(userId)
+                if (wipeRoomRecords) {
+                    if (localDao != null && !userId.isNullOrBlank()) {
+                        localDao.clearAllUserData(userId)
+                    }
+                    context.applicationContext
+                        .getSharedPreferences(PREFS_SHOP_PROFILE, Context.MODE_PRIVATE)
+                        .edit()
+                        .clear()
+                        .apply()
                 }
                 val databaseId = context.applicationContext.getString(R.string.firestore_database_id)
                 val db = FirebaseFirestore.getInstance(databaseId)

@@ -8,17 +8,21 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -63,6 +67,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.model.CartItem
 import com.example.data.model.LooseEntryMode
@@ -114,7 +119,8 @@ fun LooseItemWeightSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = MaterialTheme.colorScheme.surface
+        containerColor = MaterialTheme.colorScheme.surface,
+        modifier = Modifier.statusBarsPadding()
     ) {
         Column(
             modifier = Modifier
@@ -205,6 +211,11 @@ fun LooseItemWeightSheet(
                             if (active) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
                             label = "modeFg"
                         )
+                        val pillLabel = when (mode) {
+                            LooseEntryMode.KILOGRAM -> "Kg"
+                            LooseEntryMode.GRAM -> "Gram (g)"
+                            LooseEntryMode.RUPEES -> "Rupees (₹)"
+                        }
                         Box(
                             modifier = Modifier
                                 .weight(1f)
@@ -218,14 +229,17 @@ fun LooseItemWeightSheet(
                                         LooseEntryMode.RUPEES -> "100"
                                     }
                                 }
-                                .padding(vertical = 12.dp)
+                                .padding(horizontal = 4.dp, vertical = 12.dp)
                                 .testTag("loose_mode_${mode.name.lowercase()}"),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
-                                text = "${mode.shortLabel} (${mode.unitSuffix})",
+                                text = pillLabel,
                                 style = MaterialTheme.typography.labelLarge,
-                                color = fg
+                                color = fg,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
@@ -371,7 +385,8 @@ fun CustomQuickItemSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = MaterialTheme.colorScheme.surface
+        containerColor = MaterialTheme.colorScheme.surface,
+        modifier = Modifier.statusBarsPadding()
     ) {
         Column(
             modifier = Modifier
@@ -544,7 +559,8 @@ fun ProductEditorSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = MaterialTheme.colorScheme.surface
+        containerColor = MaterialTheme.colorScheme.surface,
+        modifier = Modifier.statusBarsPadding()
     ) {
         Column(
             modifier = Modifier
@@ -603,7 +619,10 @@ fun ProductEditorSheet(
                                 text = type.label,
                                 style = MaterialTheme.typography.labelLarge,
                                 color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
-                                else MaterialTheme.colorScheme.onSurfaceVariant
+                                else MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
@@ -711,13 +730,14 @@ fun ProductEditorSheet(
                         barcodeManuallyEdited = true
                     },
                     shape = RoundedCornerShape(14.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                     modifier = Modifier
-                        .height(54.dp)
+                        .heightIn(min = 54.dp)
                         .testTag("generate_barcode_button")
                 ) {
                     Icon(Icons.Rounded.AutoFixHigh, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("Auto")
+                    Text("Auto", maxLines = 1, softWrap = false)
                 }
             }
 
@@ -827,7 +847,8 @@ fun BarcodeLabelSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = MaterialTheme.colorScheme.surface
+        containerColor = MaterialTheme.colorScheme.surface,
+        modifier = Modifier.statusBarsPadding()
     ) {
         Column(
             modifier = Modifier
@@ -987,14 +1008,20 @@ fun BarcodeLabelSheet(
                         )
                     },
                     shape = RoundedCornerShape(14.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
                     modifier = Modifier
                         .weight(1f)
-                        .height(52.dp)
+                        .heightIn(min = 52.dp)
                         .testTag("share_barcode_label_button")
                 ) {
                     Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Share PNG")
+                    Text(
+                        text = "Share PNG",
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
 
                 Button(
@@ -1010,14 +1037,20 @@ fun BarcodeLabelSheet(
                         onPrinted(listOf(selection))
                     },
                     shape = RoundedCornerShape(14.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
                     modifier = Modifier
                         .weight(1.35f)
-                        .height(52.dp)
+                        .heightIn(min = 52.dp)
                         .testTag("print_barcode_label_button")
                 ) {
                     Icon(Icons.Rounded.Print, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Print $copies (${sizeConfig.safeWidthMm}×${sizeConfig.safeHeightMm}mm)")
+                    Text(
+                        text = "Print $copies (${sizeConfig.safeWidthMm}×${sizeConfig.safeHeightMm}mm)",
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
 
@@ -1042,27 +1075,6 @@ fun LiveProportionalStickerPreview(
     barcodeBitmap: android.graphics.Bitmap?
 ) {
     val isLoose = product.parsedUnitType == ProductUnitType.LOOSE
-    // Map physical 25..100mm width and 18..75mm height to proportional on-screen dp
-    val targetWidthDp = (130 + ((sizeConfig.safeWidthMm - 25) / 75f) * 185f).dp
-    val targetHeightDp = (96 + ((sizeConfig.safeHeightMm - 18) / 57f) * 124f).dp
-
-    val animatedWidth by androidx.compose.animation.core.animateDpAsState(
-        targetValue = targetWidthDp,
-        animationSpec = androidx.compose.animation.core.spring(
-            dampingRatio = androidx.compose.animation.core.Spring.DampingRatioNoBouncy,
-            stiffness = androidx.compose.animation.core.Spring.StiffnessMedium
-        ),
-        label = "sticker_w"
-    )
-    val animatedHeight by androidx.compose.animation.core.animateDpAsState(
-        targetValue = targetHeightDp,
-        animationSpec = androidx.compose.animation.core.spring(
-            dampingRatio = androidx.compose.animation.core.Spring.DampingRatioNoBouncy,
-            stiffness = androidx.compose.animation.core.Spring.StiffnessMedium
-        ),
-        label = "sticker_h"
-    )
-
     val barcodeHeightDp = (38.dp * sizeConfig.barcodeHeightScale).coerceIn(26.dp, 68.dp)
 
     Surface(
@@ -1082,153 +1094,199 @@ fun LiveProportionalStickerPreview(
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "LIVE STICKER SIZE PREVIEW",
+                    text = "LIVE STICKER PREVIEW",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontWeight = FontWeight.ExtraBold
+                    fontWeight = FontWeight.ExtraBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
                 )
                 Surface(
                     shape = RoundedCornerShape(8.dp),
                     color = MaterialTheme.colorScheme.primaryContainer
                 ) {
                     Text(
-                        text = "${sizeConfig.safeWidthMm} mm × ${sizeConfig.safeHeightMm} mm • ${sizeConfig.safeColumns}/row",
+                        text = "${sizeConfig.safeWidthMm}×${sizeConfig.safeHeightMm} mm • ${sizeConfig.safeColumns}/row",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.primary,
                         fontWeight = FontWeight.ExtraBold,
+                        maxLines = 1,
+                        softWrap = false,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                     )
                 }
             }
 
-            // Top Horizontal Width Ruler Indicator
-            Row(
-                modifier = Modifier.width(animatedWidth),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+            BoxWithConstraints(
+                modifier = Modifier.fillMaxWidth(),
+                contentAlignment = Alignment.Center
             ) {
-                Text("◄──", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
-                Text(
-                    text = "Width: ${sizeConfig.safeWidthMm} mm",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary,
-                    fontWeight = FontWeight.Bold
+                val maxCardWidth = (maxWidth - 58.dp).coerceAtLeast(150.dp)
+                val minCardWidth = 120.dp.coerceAtMost(maxCardWidth)
+                val widthFraction = ((sizeConfig.safeWidthMm - 25) / 75f).coerceIn(0f, 1f)
+                val targetWidthDp = minCardWidth + (maxCardWidth - minCardWidth) * widthFraction
+                val targetHeightDp = (96 + ((sizeConfig.safeHeightMm - 18) / 57f) * 124f).dp
+
+                val animatedWidth by androidx.compose.animation.core.animateDpAsState(
+                    targetValue = targetWidthDp,
+                    animationSpec = androidx.compose.animation.core.spring(
+                        dampingRatio = androidx.compose.animation.core.Spring.DampingRatioNoBouncy,
+                        stiffness = androidx.compose.animation.core.Spring.StiffnessMedium
+                    ),
+                    label = "sticker_w"
                 )
-                Text("──►", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
-            }
+                val animatedHeight by androidx.compose.animation.core.animateDpAsState(
+                    targetValue = targetHeightDp,
+                    animationSpec = androidx.compose.animation.core.spring(
+                        dampingRatio = androidx.compose.animation.core.Spring.DampingRatioNoBouncy,
+                        stiffness = androidx.compose.animation.core.Spring.StiffnessMedium
+                    ),
+                    label = "sticker_h"
+                )
 
-            // Proportional Sticker Card + Vertical Height Badge
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = Color.White,
-                    shadowElevation = 4.dp,
-                    modifier = Modifier
-                        .width(animatedWidth)
-                        .height(animatedHeight)
-                        .border(1.5.dp, Color(0xFF1F2937), RoundedCornerShape(12.dp))
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.SpaceBetween
+                    // Top Horizontal Width Ruler Indicator
+                    Row(
+                        modifier = Modifier.width(animatedWidth),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.Top
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                if (sizeConfig.showShopName) {
-                                    Text(
-                                        text = shopName,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = Color(0xFF6B7280),
-                                        maxLines = 1
-                                    )
-                                }
-                                Text(
-                                    text = product.name,
-                                    style = if (sizeConfig.fontScale >= 1.1f) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleSmall,
-                                    color = Color(0xFF111827),
-                                    fontWeight = FontWeight.ExtraBold,
-                                    maxLines = 1
-                                )
-                                Text(
-                                    text = selection.stickerSubtitle,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = Color(0xFF0C831F),
-                                    maxLines = 1
-                                )
-                            }
-                            if (sizeConfig.showPrice) {
-                                val priceTag = if (isLoose && selection.effectivePreset.weightKg == null) {
-                                    "${BarcodeAndReceiptUtils.formatRupees(selection.stickerPrice)}/kg"
-                                } else {
-                                    BarcodeAndReceiptUtils.formatRupees(selection.stickerPrice)
-                                }
-                                Surface(
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = Color(0xFFFFF1E6)
-                                ) {
-                                    Text(
-                                        text = priceTag,
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = Color(0xFFE46300),
-                                        fontWeight = FontWeight.ExtraBold,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                    )
-                                }
-                            }
-                        }
+                        Text("◄─", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                        Text(
+                            text = "${sizeConfig.safeWidthMm} mm",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                        Text("─►", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                    }
 
-                        if (barcodeBitmap != null) {
-                            Image(
-                                bitmap = barcodeBitmap.asImageBitmap(),
-                                contentDescription = "Scannable barcode for ${product.name}",
-                                contentScale = ContentScale.FillBounds,
+                    // Proportional Sticker Card + Vertical Height Badge
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = Color.White,
+                            shadowElevation = 4.dp,
+                            modifier = Modifier
+                                .width(animatedWidth)
+                                .height(animatedHeight)
+                                .border(1.5.dp, Color(0xFF1F2937), RoundedCornerShape(12.dp))
+                        ) {
+                            Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(barcodeHeightDp)
-                            )
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.Top
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        if (sizeConfig.showShopName) {
+                                            Text(
+                                                text = shopName,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = Color(0xFF6B7280),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        Text(
+                                            text = product.name,
+                                            style = if (sizeConfig.fontScale >= 1.1f) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleSmall,
+                                            color = Color(0xFF111827),
+                                            fontWeight = FontWeight.ExtraBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = selection.stickerSubtitle,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = Color(0xFF0C831F),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    if (sizeConfig.showPrice) {
+                                        val priceTag = if (isLoose && selection.effectivePreset.weightKg == null) {
+                                            "${BarcodeAndReceiptUtils.formatRupees(selection.stickerPrice)}/kg"
+                                        } else {
+                                            BarcodeAndReceiptUtils.formatRupees(selection.stickerPrice)
+                                        }
+                                        Surface(
+                                            shape = RoundedCornerShape(8.dp),
+                                            color = Color(0xFFFFF1E6)
+                                        ) {
+                                            Text(
+                                                text = priceTag,
+                                                style = MaterialTheme.typography.labelLarge,
+                                                color = Color(0xFFE46300),
+                                                fontWeight = FontWeight.ExtraBold,
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                                            )
+                                        }
+                                    }
+                                }
+
+                                if (barcodeBitmap != null) {
+                                    Image(
+                                        bitmap = barcodeBitmap.asImageBitmap(),
+                                        contentDescription = "Scannable barcode for ${product.name}",
+                                        contentScale = ContentScale.FillBounds,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(barcodeHeightDp)
+                                    )
+                                }
+
+                                Text(
+                                    text = selection.encodedBarcode,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color(0xFF111827),
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
 
-                        Text(
-                            text = selection.encodedBarcode,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color(0xFF111827),
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1
-                        )
-                    }
-                }
-
-                // Vertical Height Indicator Pill
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = MaterialTheme.colorScheme.secondaryContainer
-                ) {
-                    Column(
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 8.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Text("▲", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary)
-                        Text(
-                            text = "${sizeConfig.safeHeightMm}\nmm",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.secondary,
-                            fontWeight = FontWeight.ExtraBold
-                        )
-                        Text("▼", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary)
+                        // Vertical Height Indicator Pill
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 8.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Text("▲", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary)
+                                Text(
+                                    text = "${sizeConfig.safeHeightMm}\nmm",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.secondary,
+                                    fontWeight = FontWeight.ExtraBold
+                                )
+                                Text("▼", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary)
+                            }
+                        }
                     }
                 }
             }

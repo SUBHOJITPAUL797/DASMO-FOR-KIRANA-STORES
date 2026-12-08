@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -57,6 +58,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.model.AuditEventType
 import com.example.data.model.AuditLog
@@ -91,7 +93,8 @@ fun AuditLogsSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = MaterialTheme.colorScheme.surface
+        containerColor = MaterialTheme.colorScheme.surface,
+        modifier = Modifier.statusBarsPadding()
     ) {
         Column(
             modifier = Modifier
@@ -229,7 +232,8 @@ fun AuditLogsSheet(
                             val evt = log.parsedEventType
                             val matchesCat = when (selectedFilter) {
                                 LogFilterCategory.ALL -> true
-                                LogFilterCategory.BILLS -> evt == AuditEventType.BILL_CREATED
+                                LogFilterCategory.BILLS -> evt == AuditEventType.BILL_CREATED ||
+                                    evt == AuditEventType.UDHAAR_SETTLED
                                 LogFilterCategory.INVENTORY -> evt in setOf(
                                     AuditEventType.PRODUCT_CREATED,
                                     AuditEventType.PRODUCT_UPDATED,
@@ -295,12 +299,17 @@ fun AuditLogsSheet(
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(52.dp)
+                    .heightIn(min = 52.dp)
                     .testTag("export_audit_report_button")
             ) {
                 Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
-                Text("Export Day-End Profit & Audit Report")
+                Text(
+                    text = "Export Day-End Profit & Audit Report",
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
     }
