@@ -1,17 +1,24 @@
-name: Build & Publish Android Release
+name: Test, Audit & Release Android APK
 
 on:
   push:
+    branches:
+      - main
+    paths-ignore:
+      - '**.md'
     tags:
       - 'v*.*.*'
+  pull_request:
+    branches:
+      - main
   workflow_dispatch:
     inputs:
       version:
-        description: 'Release version (e.g. 1.0.1 or v1.0.1)'
-        required: true
+        description: 'Optional version override (leave blank to auto-bump next release)'
+        required: false
         type: string
       release_notes:
-        description: 'Release notes shown inside the app update dialog (leave blank for auto-notes)'
+        description: 'Optional release notes shown inside the app update dialog'
         required: false
         type: string
       prerelease:
@@ -23,9 +30,13 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: android-cicd-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
-  release-apk:
-    name: Build Signed APK & Publish Release
+  test-audit-release:
+    name: Test, Audit, Sign & Release APK
     runs-on: ubuntu-latest
 
     steps:
@@ -33,6 +44,10 @@ jobs:
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
+
+      - name: Fetch all tags for version resolution
+        shell: bash
+        run: git fetch --tags --force
 
       - name: Set up JDK 21
         uses: actions/setup-java@v4
@@ -52,14 +67,67 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Resolve version metadata
+      - name: Security & UI privacy audit
+        shell: bash
+        run: |
+          echo "Checking tracked files for accidental secrets or keystores..."
+          LEAKED_SECRETS="$(git ls-files | grep -E '(\.jks$|\.keystore$|\.env\.signing$|google-services\.json$)' || true)"
+          if [ -n "$LEAKED_SECRETS" ]; then
+            echo "::error::Sensitive signing or Firebase secret file is tracked in git:"
+            echo "$LEAKED_SECRETS"
+            exit 1
+          fi
+
+          echo "Checking UI layer for exposed GitHub repository strings..."
+          LEAKED_UI="$(grep -rnE '(github\.com|api\.github\.com|Change Repo|Open GitHub|View Release & Assets on GitHub)' app/src/main/java/com/example/ui/ || true)"
+          if [ -n "$LEAKED_UI" ]; then
+            echo "::error::Repository reference exposed in UI code:"
+            echo "$LEAKED_UI"
+            exit 1
+          fi
+          echo "Security & UI privacy audit passed."
+
+      - name: Resolve release version metadata
         id: meta
         shell: bash
         run: |
-          if [ "${{ github.event_name }}" = "push" ]; then
+          semver_gt() {
+            local a_maj a_min a_pat b_maj b_min b_pat
+            IFS='.' read -r a_maj a_min a_pat <<< "$1"
+            IFS='.' read -r b_maj b_min b_pat <<< "$2"
+            a_maj=$((10#${a_maj:-0})); a_min=$((10#${a_min:-0})); a_pat=$((10#${a_pat:-0}))
+            b_maj=$((10#${b_maj:-0})); b_min=$((10#${b_min:-0})); b_pat=$((10#${b_pat:-0}))
+            if [ "$a_maj" -ne "$b_maj" ]; then [ "$a_maj" -gt "$b_maj" ]; return $?; fi
+            if [ "$a_min" -ne "$b_min" ]; then [ "$a_min" -gt "$b_min" ]; return $?; fi
+            [ "$a_pat" -gt "$b_pat" ]
+          }
+
+          if [ "${{ github.event_name }}" = "push" ] && [ "${{ github.ref_type }}" = "tag" ]; then
             RAW_VER="${GITHUB_REF_NAME}"
-          else
+          elif [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ -n "${{ inputs.version }}" ]; then
             RAW_VER="${{ inputs.version }}"
+          else
+            GRADLE_VER="$(grep -E '\?:\s*"[0-9]+\.[0-9]+\.[0-9]+"' app/build.gradle.kts | head -n 1 | sed -E 's/.*"([0-9]+\.[0-9]+\.[0-9]+)".*/\1/' || true)"
+            GRADLE_VER="${GRADLE_VER:-1.0.0}"
+
+            LATEST_TAG="$(git tag -l 'v*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1 || true)"
+            LATEST_VER="${LATEST_TAG#v}"
+
+            if [ -z "$LATEST_VER" ]; then
+              RAW_VER="$GRADLE_VER"
+            elif semver_gt "$GRADLE_VER" "$LATEST_VER"; then
+              RAW_VER="$GRADLE_VER"
+            else
+              IFS='.' read -r L_MAJ L_MIN L_PAT <<< "$LATEST_VER"
+              NEXT_PAT=$((10#${L_PAT:-0} + 1))
+              RAW_VER="${L_MAJ}.${L_MIN}.${NEXT_PAT}"
+            fi
+
+            while git rev-parse "refs/tags/v${RAW_VER}" >/dev/null 2>&1; do
+              IFS='.' read -r L_MAJ L_MIN L_PAT <<< "$RAW_VER"
+              NEXT_PAT=$((10#${L_PAT:-0} + 1))
+              RAW_VER="${L_MAJ}.${L_MIN}.${NEXT_PAT}"
+            done
           fi
 
           RAW_VER="$(echo "$RAW_VER" | tr -d '[:space:]')"
@@ -70,15 +138,9 @@ jobs:
           BASE_PART="${CLEAN_VER%%-*}"
           BASE_PART="${BASE_PART%%+*}"
           IFS='.' read -r MAJ MIN PAT <<< "$BASE_PART"
-          MAJ="${MAJ:-1}"
-          MIN="${MIN:-0}"
-          PAT="${PAT:-0}"
-          MAJ="${MAJ//[^0-9]/}"
-          MIN="${MIN//[^0-9]/}"
-          PAT="${PAT//[^0-9]/}"
-          MAJ="${MAJ:-1}"
-          MIN="${MIN:-0}"
-          PAT="${PAT:-0}"
+          MAJ="${MAJ:-1}"; MIN="${MIN:-0}"; PAT="${PAT:-0}"
+          MAJ="${MAJ//[^0-9]/}"; MIN="${MIN//[^0-9]/}"; PAT="${PAT//[^0-9]/}"
+          MAJ="${MAJ:-1}"; MIN="${MIN:-0}"; PAT="${PAT:-0}"
 
           PRE_ORD=99
           if [[ "$CLEAN_VER" == *-* ]]; then
@@ -102,7 +164,10 @@ jobs:
             echo "is_prerelease=false" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Decode signing keystore & optional Firebase config
+          echo "Resolved release version: $TAG_NAME (versionCode=$VER_CODE)"
+
+      - name: Decode signing keystore & Firebase config
+        if: github.event_name != 'pull_request'
         shell: bash
         env:
           RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
@@ -119,13 +184,29 @@ jobs:
             printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | base64 --decode > "${{ github.workspace }}/app/google-services.json"
           fi
 
-      - name: Run unit tests
+      - name: Run unit & Robolectric tests
         shell: bash
         run: |
           chmod +x gradlew
-          ./gradlew testDebugUnitTest --no-daemon
+          ./gradlew testDebugUnitTest --no-daemon --console=plain
+
+      - name: Run Android Lint audit
+        shell: bash
+        run: |
+          ./gradlew lintDebug --no-daemon --console=plain
+
+      - name: Upload test & lint audit reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-and-lint-reports-${{ github.run_number }}
+          path: |
+            app/build/reports/tests/
+            app/build/reports/lint-results-debug.*
+          if-no-files-found: ignore
 
       - name: Build signed release APK
+        if: github.event_name != 'pull_request'
         shell: bash
         env:
           KEYSTORE_PATH: ${{ github.workspace }}/my-upload-key.jks
@@ -135,15 +216,18 @@ jobs:
           APP_VERSION_CODE: ${{ steps.meta.outputs.version_code }}
           UPDATE_REPO_SLUG: ${{ github.repository }}
         run: |
-          ./gradlew assembleRelease --no-daemon \
+          ./gradlew assembleRelease --no-daemon --console=plain \
             -PAPP_VERSION_NAME="$APP_VERSION_NAME" \
             -PAPP_VERSION_CODE="$APP_VERSION_CODE" \
             -PUPDATE_REPO_SLUG="$UPDATE_REPO_SLUG"
 
-      - name: Package APK & SHA-256 checksum
+      - name: Package, verify signature & checksum APK
+        if: github.event_name != 'pull_request'
         shell: bash
         env:
           APK_NAME: ${{ steps.meta.outputs.apk_name }}
+          EXPECTED_VER_NAME: ${{ steps.meta.outputs.version_name }}
+          EXPECTED_VER_CODE: ${{ steps.meta.outputs.version_code }}
         run: |
           mkdir -p dist
           BUILT_APK="$(find app/build/outputs/apk/release -name '*.apk' | head -n 1)"
@@ -152,7 +236,19 @@ jobs:
             exit 1
           fi
           cp "$BUILT_APK" "dist/${APK_NAME}"
+
+          BUILD_TOOLS_DIR="$(find "${ANDROID_HOME:-/usr/local/lib/android/sdk}/build-tools" -maxdepth 1 -mindepth 1 -type d | sort -V | tail -n 1 || true)"
+          if [ -n "$BUILD_TOOLS_DIR" ] && [ -x "${BUILD_TOOLS_DIR}/apksigner" ]; then
+            echo "Verifying APK signature with ${BUILD_TOOLS_DIR}/apksigner..."
+            "${BUILD_TOOLS_DIR}/apksigner" verify --print-certs "dist/${APK_NAME}"
+          fi
+          if [ -n "$BUILD_TOOLS_DIR" ] && [ -x "${BUILD_TOOLS_DIR}/aapt2" ]; then
+            BADGING="$("${BUILD_TOOLS_DIR}/aapt2" dump badging "dist/${APK_NAME}" | head -n 1)"
+            echo "APK badging: $BADGING"
+          fi
+
           (cd dist && sha256sum "${APK_NAME}" > "${APK_NAME}.sha256")
+          cat "dist/${APK_NAME}.sha256"
           ls -lh dist/
 
       - name: Clean up decoded secrets
@@ -162,6 +258,7 @@ jobs:
           rm -f "${{ github.workspace }}/my-upload-key.jks" "${{ github.workspace }}/app/google-services.json"
 
       - name: Publish GitHub Release
+        if: github.event_name != 'pull_request'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -196,3 +293,10 @@ jobs:
                 $PRERELEASE_FLAG
             fi
           fi
+
+          {
+            echo "## KiranaFlow Release Published: ${TAG_NAME}"
+            echo "- **APK**: \`${APK_NAME}\`"
+            echo "- **Version Code**: \`${{ steps.meta.outputs.version_code }}\`"
+            echo "- **SHA-256**: \`$(cut -d' ' -f1 "dist/${APK_NAME}.sha256")\`"
+          } >> "$GITHUB_STEP_SUMMARY"
