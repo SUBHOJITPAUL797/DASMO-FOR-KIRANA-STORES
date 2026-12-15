@@ -70,12 +70,14 @@ import androidx.navigation.compose.rememberNavController
 import com.example.data.local.KiranaDatabase
 import com.example.data.model.Bill
 import com.example.data.model.LooseEntryMode
+import com.example.data.model.PaymentMethod
 import com.example.data.model.Product
 import com.example.data.model.UiState
 import com.example.data.repository.KiranaRepository
 import com.example.ui.auth.AuthManager
 import com.example.ui.auth.AuthScreen
 import com.example.ui.scanner.BarcodeScannerSheet
+import com.example.ui.scanner.QuickAddAndBillBarcodeSheet
 import com.example.ui.screens.BillsHistoryScreen
 import com.example.ui.screens.CatalogScreen
 import com.example.ui.screens.PosBillingScreen
@@ -231,6 +233,8 @@ private fun MainPosShell(
     var showScanner by remember { mutableStateOf(false) }
     var multiScanEnabled by remember { mutableStateOf(true) }
     var lastScanFeedback by remember { mutableStateOf<String?>(null) }
+    var lastScannedProductId by remember { mutableStateOf<String?>(null) }
+    var pendingUnknownBarcode by remember { mutableStateOf<String?>(null) }
     var looseTargetProduct by remember { mutableStateOf<Product?>(null) }
     var showCustomItemSheet by remember { mutableStateOf(false) }
     var showAuditLogsSheet by remember { mutableStateOf(false) }
@@ -538,43 +542,114 @@ private fun MainPosShell(
 
     // Active Sheets & Modals
     if (showScanner) {
+        val scannerPaused = pendingUnknownBarcode != null || looseTargetProduct != null
         BarcodeScannerSheet(
             multiScanEnabled = multiScanEnabled,
-            cartItemCount = cartSummary.lines.size,
-            cartTotal = cartSummary.finalTotal,
+            cartItems = cartItems,
+            cartSummary = cartSummary,
             lastScanFeedback = lastScanFeedback,
+            lastScannedProductId = lastScannedProductId,
+            isPaused = scannerPaused,
+            isBusy = isBusy,
             onToggleMultiScan = { multiScanEnabled = it },
             onBarcodeScanned = { code ->
                 when (val resolution = viewModel.resolveBarcode(code)) {
                     is ScanResolution.AddedPack -> {
+                        lastScannedProductId = resolution.product.id
                         lastScanFeedback = "Added ${resolution.product.name} (${BarcodeAndReceiptUtils.formatRupees(resolution.product.sellingPrice)})"
                         if (!multiScanEnabled) {
                             showScanner = false
                         }
                     }
                     is ScanResolution.AddedPrePackedLoose -> {
+                        lastScannedProductId = resolution.product.id
                         lastScanFeedback = "Added ${resolution.product.name} (${resolution.weightLabel})"
                         if (!multiScanEnabled) {
                             showScanner = false
                         }
                     }
                     is ScanResolution.NeedsLooseWeight -> {
-                        showScanner = false
+                        // Keep live scanner open in background (paused) so adding weight resumes scanning smoothly
                         looseTargetProduct = resolution.product
                     }
                     is ScanResolution.UnknownBarcode -> {
-                        showScanner = false
-                        prefilledNewBarcode = resolution.barcode
-                        editingProduct = null
-                        showAddProductSheet = true
+                        // Keep live scanner open in background (paused) & open instant Add + Bill overlay
+                        pendingUnknownBarcode = resolution.barcode
                     }
                 }
             },
+            onIncrementPack = { product ->
+                lastScannedProductId = product.id
+                viewModel.incrementPackInCart(product)
+            },
+            onDecrementPack = { productId -> viewModel.decrementPackInCart(productId) },
+            onEditLooseWeight = { product -> looseTargetProduct = product },
+            onRemoveCartLine = { cartKey -> viewModel.removeCartLine(cartKey) },
+            onQuickCashBill = {
+                pendingUnknownBarcode = null
+                showScanner = false
+                viewModel.completeCheckout(
+                    customerName = "",
+                    paymentMethod = PaymentMethod.CASH
+                )
+            },
             onViewBill = {
+                pendingUnknownBarcode = null
                 showScanner = false
                 showCheckoutSheet = true
             },
-            onDismiss = { showScanner = false }
+            onDismiss = {
+                pendingUnknownBarcode = null
+                showScanner = false
+            }
+        )
+    }
+
+    pendingUnknownBarcode?.let { unknownCode ->
+        QuickAddAndBillBarcodeSheet(
+            scannedBarcode = unknownCode,
+            isBusy = isBusy,
+            onSaveAndScanNext = { name, category, barcode, unitType, sellPrice, costPrice, stockQty, sellQty ->
+                viewModel.saveProductAndAddToBill(
+                    name = name,
+                    category = category,
+                    barcode = barcode,
+                    unitType = unitType,
+                    sellingPrice = sellPrice,
+                    costPrice = costPrice,
+                    stockQty = stockQty,
+                    initialSellQuantity = sellQty,
+                    onSavedAndBilled = { saved ->
+                        lastScannedProductId = saved.id
+                        lastScanFeedback = "Saved & added ${saved.name} (${BarcodeAndReceiptUtils.formatRupees(saved.sellingPrice)})"
+                        pendingUnknownBarcode = null
+                        if (!multiScanEnabled) {
+                            showScanner = false
+                        }
+                    }
+                )
+            },
+            onSaveAndCheckoutNow = { name, category, barcode, unitType, sellPrice, costPrice, stockQty, sellQty ->
+                viewModel.saveProductAndAddToBill(
+                    name = name,
+                    category = category,
+                    barcode = barcode,
+                    unitType = unitType,
+                    sellingPrice = sellPrice,
+                    costPrice = costPrice,
+                    stockQty = stockQty,
+                    initialSellQuantity = sellQty,
+                    onSavedAndBilled = { saved ->
+                        lastScannedProductId = saved.id
+                        pendingUnknownBarcode = null
+                        showScanner = false
+                        showCheckoutSheet = true
+                    }
+                )
+            },
+            onDismiss = {
+                pendingUnknownBarcode = null
+            }
         )
     }
 
@@ -592,7 +667,12 @@ private fun MainPosShell(
                     rawValue = value,
                     replaceExisting = replaceExisting
                 )
+                lastScannedProductId = product.id
+                lastScanFeedback = "Added ${product.name} to bill"
                 looseTargetProduct = null
+                if (showScanner && !multiScanEnabled) {
+                    showScanner = false
+                }
             },
             onDismiss = { looseTargetProduct = null }
         )
@@ -636,6 +716,10 @@ private fun MainPosShell(
                 showCheckoutSheet = false
             },
             onOpenSettings = { showSettingsSheet = true },
+            onOpenScanner = {
+                showCheckoutSheet = false
+                showScanner = true
+            },
             onCompleteBill = { customerName, paymentMethod ->
                 showCheckoutSheet = false
                 viewModel.completeCheckout(customerName, paymentMethod)

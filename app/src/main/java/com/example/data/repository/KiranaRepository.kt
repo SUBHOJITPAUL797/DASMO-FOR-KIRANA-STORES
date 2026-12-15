@@ -294,7 +294,7 @@ class KiranaRepository(
         sellingPrice: Double,
         costPrice: Double,
         stockQty: Double
-    ): Result<String> {
+    ): Result<Product> {
         return try {
             val uid = requireUserId(userId)
             check(uid == userId) { "Authenticated user mismatch." }
@@ -338,7 +338,7 @@ class KiranaRepository(
             )
 
             localDao.saveProductWithAudit(entity, log)
-            Result.success(savedId)
+            Result.success(entity.toDomain())
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

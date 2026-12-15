@@ -432,6 +432,83 @@ class PosViewModel(
         }
     }
 
+    /**
+     * Saves an unlisted scanned product to the local catalog AND immediately adds it to the active bill
+     * in a single seamless step so the shopkeeper never has to hunt for the item in the catalog grid.
+     */
+    fun saveProductAndAddToBill(
+        name: String,
+        category: String,
+        barcode: String,
+        unitType: ProductUnitType,
+        sellingPrice: Double,
+        costPrice: Double?,
+        stockQty: Double,
+        initialSellQuantity: Double,
+        onSavedAndBilled: ((Product) -> Unit)? = null
+    ) {
+        val resolvedCost = resolveQuickAddCostPrice(sellingPrice, costPrice)
+        viewModelScope.launch {
+            _isBusy.value = true
+            val result = repository.saveProduct(
+                userId = currentUserId,
+                productId = null,
+                name = name,
+                category = category,
+                barcode = barcode,
+                unitType = unitType,
+                sellingPrice = sellingPrice,
+                costPrice = resolvedCost,
+                stockQty = stockQty
+            )
+            _isBusy.value = false
+            result.onSuccess { savedProduct ->
+                if (savedProduct.parsedUnitType == ProductUnitType.PACK) {
+                    val count = initialSellQuantity.toInt().coerceAtLeast(1)
+                    addPackQuantityToCart(savedProduct, count)
+                } else {
+                    val weightKg = initialSellQuantity.coerceAtLeast(0.05)
+                    addLooseItemToCart(
+                        product = savedProduct,
+                        mode = LooseEntryMode.KILOGRAM,
+                        rawValue = weightKg,
+                        replaceExisting = false
+                    )
+                }
+                _events.emit("Saved & added ${savedProduct.name} to bill!")
+                onSavedAndBilled?.invoke(savedProduct)
+            }.onFailure { err ->
+                _events.emit(err.localizedMessage ?: "Could not save & bill product")
+            }
+        }
+    }
+
+    private fun addPackQuantityToCart(product: Product, countToAdd: Int) {
+        val safeCount = countToAdd.coerceAtLeast(1)
+        _cartItems.update { current ->
+            val existing = current.firstOrNull { it.cartKey == "pack_${product.id}" }
+            if (existing != null) {
+                current.map { item ->
+                    if (item.cartKey == existing.cartKey) {
+                        val nextQty = item.quantityUnits + safeCount
+                        item.copy(
+                            product = product,
+                            quantityUnits = nextQty,
+                            quantityLabel = "${nextQty.toInt()} pack${if (nextQty.toInt() > 1) "s" else ""}"
+                        )
+                    } else item
+                }
+            } else {
+                current + CartItem(
+                    cartKey = "pack_${product.id}",
+                    product = product,
+                    quantityUnits = safeCount.toDouble(),
+                    quantityLabel = "$safeCount pack${if (safeCount > 1) "s" else ""}"
+                )
+            }
+        }
+    }
+
     fun deleteProduct(product: Product) {
         viewModelScope.launch {
             val result = repository.deleteProduct(currentUserId, product)
@@ -550,8 +627,15 @@ class PosViewModel(
         }
     }
 
-    private companion object {
-        const val TAG = "PosViewModel"
-        const val STOP_TIMEOUT_MILLIS = 5000L
+    companion object {
+        private const val TAG = "PosViewModel"
+        private const val STOP_TIMEOUT_MILLIS = 5000L
+
+        fun resolveQuickAddCostPrice(sellingPrice: Double, optionalCostPrice: Double?): Double {
+            if (optionalCostPrice != null && optionalCostPrice >= 0.0) {
+                return KiranaRepository.roundTwo(optionalCostPrice)
+            }
+            return KiranaRepository.roundTwo((sellingPrice * 0.85).coerceAtLeast(0.0))
+        }
     }
 }

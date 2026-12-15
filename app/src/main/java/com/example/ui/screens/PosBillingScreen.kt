@@ -354,10 +354,12 @@ fun PosBillingScreen(
                                     modifier = Modifier.size(20.dp)
                                 )
                                 Text(
-                                    text = "Scan",
+                                    text = "Scan & Sell",
                                     style = MaterialTheme.typography.labelLarge,
                                     color = Color.White,
-                                    fontWeight = FontWeight.ExtraBold
+                                    fontWeight = FontWeight.ExtraBold,
+                                    maxLines = 1,
+                                    softWrap = false
                                 )
                             }
                         }
@@ -597,10 +599,12 @@ fun PosBillingScreen(
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                             modifier = Modifier.fillMaxSize()
                         ) {
-                            // Quick-Action Strip (Sticker Size Studio + Starter Items helper)
+                            // Fast Scan & Sell Counter Hero Card + Starter Items helper
                             item(span = { GridItemSpan(maxLineSpan) }) {
                                 QuickActionBanner(
                                     totalProductsCount = products.size,
+                                    activeCartCount = cartSummary.lines.size,
+                                    onOpenScanner = onOpenScanner,
                                     onOpenMultiStickerPrinter = onOpenMultiStickerPrinter,
                                     onOpenAddProduct = onOpenAddProduct,
                                     onSeedStarterCatalog = onSeedStarterCatalog
@@ -930,90 +934,92 @@ private fun QuickToolActionPill(
 @Composable
 private fun QuickActionBanner(
     totalProductsCount: Int,
+    activeCartCount: Int,
+    onOpenScanner: () -> Unit,
     onOpenMultiStickerPrinter: () -> Unit,
     onOpenAddProduct: () -> Unit,
     onSeedStarterCatalog: () -> Unit
 ) {
     Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surface,
-        shadowElevation = 1.dp,
+        shape = RoundedCornerShape(20.dp),
+        color = Color(0xFF101828),
+        shadowElevation = 3.dp,
         modifier = Modifier
             .fillMaxWidth()
-            .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(18.dp))
+            .clip(RoundedCornerShape(20.dp))
+            .clickable(onClick = onOpenScanner)
+            .testTag("fast_scan_sell_banner")
     ) {
         Column(
-            modifier = Modifier.padding(12.dp),
+            modifier = Modifier.padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.weight(1f)
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = SaffronOrange,
+                    modifier = Modifier.size(46.dp)
                 ) {
-                    Surface(
-                        shape = RoundedCornerShape(11.dp),
-                        color = SaffronContainer,
-                        modifier = Modifier.size(38.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                Icons.Rounded.AspectRatio,
-                                contentDescription = null,
-                                tint = SaffronOrangeDeep,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Custom Sticker Size & Weight Barcodes",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            fontWeight = FontWeight.ExtraBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = "Preview & adjust exact mm size for Potatoes, Onions & shelves",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            Icons.Rounded.QrCodeScanner,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(25.dp)
                         )
                     }
                 }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (activeCartCount > 0) {
+                            "Continue Scanning ($activeCartCount in bill)"
+                        } else {
+                            "Fast Scan & Sell Counter"
+                        },
+                        style = MaterialTheme.typography.titleMedium,
+                        color = Color.White,
+                        fontWeight = FontWeight.ExtraBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "Scan barcodes continuously to sell • New items save & bill in 1 step",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color(0xFFCBD5E1),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
 
                 Surface(
-                    shape = RoundedCornerShape(11.dp),
-                    color = SaffronOrange,
+                    shape = RoundedCornerShape(12.dp),
+                    color = EmeraldGreen,
                     modifier = Modifier
-                        .clip(RoundedCornerShape(11.dp))
-                        .clickable(onClick = onOpenMultiStickerPrinter)
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable(onClick = onOpenScanner)
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 9.dp),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        Icon(
-                            Icons.Rounded.Print,
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(15.dp)
-                        )
                         Text(
-                            text = "Stickers",
-                            style = MaterialTheme.typography.labelMedium,
+                            text = "Start",
+                            style = MaterialTheme.typography.labelLarge,
                             color = Color.White,
                             fontWeight = FontWeight.ExtraBold,
                             maxLines = 1,
                             softWrap = false
+                        )
+                        Icon(
+                            Icons.AutoMirrored.Rounded.ArrowForward,
+                            contentDescription = "Open fast scan register",
+                            tint = Color.White,
+                            modifier = Modifier.size(16.dp)
                         )
                     }
                 }

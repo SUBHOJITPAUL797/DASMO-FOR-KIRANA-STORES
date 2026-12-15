@@ -212,5 +212,34 @@ class ExampleUnitTest {
         assertEquals("SK", com.example.util.ShopLogoGenerator.extractShopInitials("SUBHOJIT's Kirana Store"))
         assertEquals("DK", com.example.util.ShopLogoGenerator.extractShopInitials("Dasmo KiranaFlow"))
     }
+
+    @Test
+    fun updaterPrepareCleanUpdatesDirectory_clearsStaleFilesAndKeepsDirWritable() {
+        val tempDir = java.nio.file.Files.createTempDirectory("kf_update_test").toFile()
+        val updatesDir = java.io.File(tempDir, "updates")
+        try {
+            updatesDir.mkdirs()
+            val staleFile = java.io.File(updatesDir, "old.apk.part").apply { writeText("stale") }
+            assertTrue(staleFile.exists())
+
+            val readyDir = com.example.util.GitHubUpdateManager.prepareCleanUpdatesDirectory(updatesDir)
+            assertTrue(readyDir != null && readyDir.exists() && readyDir.isDirectory)
+            assertFalse(staleFile.exists())
+
+            val newPart = java.io.File(readyDir!!, "KiranaFlow-v1.0.4-release.apk.part")
+            newPart.writeText("ok")
+            assertTrue(newPart.exists())
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun quickAddCostPrice_usesProvidedCostOrEstimates15PercentMargin() {
+        assertEquals(85.0, com.example.ui.viewmodel.PosViewModel.resolveQuickAddCostPrice(100.0, null), 0.01)
+        assertEquals(72.5, com.example.ui.viewmodel.PosViewModel.resolveQuickAddCostPrice(100.0, 72.5), 0.01)
+        assertEquals(0.0, com.example.ui.viewmodel.PosViewModel.resolveQuickAddCostPrice(0.0, null), 0.01)
+    }
 }
+
 

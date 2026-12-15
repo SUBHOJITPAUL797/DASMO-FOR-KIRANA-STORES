@@ -7,6 +7,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import android.util.Log
 import androidx.core.content.FileProvider
 import androidx.core.content.pm.PackageInfoCompat
 import com.example.BuildConfig
@@ -115,7 +116,7 @@ object GitHubUpdateManager {
     private const val KEY_LAST_CHECK_TIME = "last_check_time_label"
     private const val UPDATES_SUBDIR = "updates"
     private const val MIN_VALID_APK_BYTES = 64L * 1024L
-    private const val MAX_REDIRECTS = 6
+    private const val MAX_REDIRECTS = 10
 
     fun currentInstalledVersion(): String = BuildConfig.VERSION_NAME
 
@@ -489,7 +490,7 @@ object GitHubUpdateManager {
             return@withContext AppUpdateDownloadState.Failed("Invalid update package source.")
         }
 
-        val updatesDir = File(context.filesDir, UPDATES_SUBDIR).apply { mkdirs() }
+        val updatesDir = File(context.filesDir, UPDATES_SUBDIR)
         val safeName = sanitizeApkFileName(asset.name)
         val finalFile = File(updatesDir, safeName)
         val partFile = File(updatesDir, "$safeName.part")
@@ -502,7 +503,12 @@ object GitHubUpdateManager {
             }
         }
 
-        clearDownloadedUpdates(context)
+        // Clear any stale downloads, then recreate updatesDir before opening FileOutputStream
+        val readyDir = prepareCleanUpdatesDirectory(updatesDir)
+            ?: return@withContext AppUpdateDownloadState.Failed(
+                "Could not prepare local storage folder for update download."
+            )
+        val readyPartFile = File(readyDir, "$safeName.part")
 
         return@withContext try {
             val expectedSha = asset.sha256Digest ?: release.checksumAssetUrl
@@ -530,8 +536,9 @@ object GitHubUpdateManager {
                 var downloaded = 0L
                 var lastEmitMs = 0L
 
+                readyPartFile.parentFile?.mkdirs()
                 conn.inputStream.use { input ->
-                    FileOutputStream(partFile).use { output ->
+                    FileOutputStream(readyPartFile).use { output ->
                         val buffer = ByteArray(16 * 1024)
                         while (true) {
                             currentCoroutineContext().ensureActive()
@@ -570,35 +577,35 @@ object GitHubUpdateManager {
 
                 if (downloaded < MIN_VALID_APK_BYTES ||
                     (headerLength > 0L && downloaded != headerLength) ||
-                    !hasZipApkHeader(partFile)
+                    !hasZipApkHeader(readyPartFile)
                 ) {
-                    partFile.delete()
+                    readyPartFile.delete()
                     return@withContext AppUpdateDownloadState.Failed(
                         "Downloaded update file was incomplete or corrupted. Please try again."
                     )
                 }
 
                 if (expectedSha != null) {
-                    val actualSha = computeSha256Hex(partFile)
+                    val actualSha = computeSha256Hex(readyPartFile)
                     if (!expectedSha.equals(actualSha, ignoreCase = true)) {
-                        partFile.delete()
+                        readyPartFile.delete()
                         return@withContext AppUpdateDownloadState.Failed(
                             "Security verification failed for update package. Please try again."
                         )
                     }
                 }
 
-                if (!verifyApkPackageArchive(context, partFile)) {
-                    partFile.delete()
+                if (!verifyApkPackageArchive(context, readyPartFile)) {
+                    readyPartFile.delete()
                     return@withContext AppUpdateDownloadState.Failed(
                         "Update package is incompatible with this app installation."
                     )
                 }
 
                 if (finalFile.exists()) finalFile.delete()
-                if (!partFile.renameTo(finalFile)) {
-                    partFile.copyTo(finalFile, overwrite = true)
-                    partFile.delete()
+                if (!readyPartFile.renameTo(finalFile)) {
+                    readyPartFile.copyTo(finalFile, overwrite = true)
+                    readyPartFile.delete()
                 }
 
                 if (canInstallPackages(context)) {
@@ -610,13 +617,24 @@ object GitHubUpdateManager {
                 conn.disconnect()
             }
         } catch (e: CancellationException) {
+            readyPartFile.delete()
             partFile.delete()
             throw e
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            Log.e("GitHubUpdateManager", "Update APK download failed", e)
+            readyPartFile.delete()
             partFile.delete()
-            AppUpdateDownloadState.Failed(
-                "Could not download update. Please check your internet connection and retry."
-            )
+            val message = when (e) {
+                is java.net.UnknownHostException ->
+                    "No internet connection. Please connect to Wi-Fi or mobile data and retry."
+                is java.net.SocketTimeoutException ->
+                    "Download timed out. Please check your connection and retry."
+                is javax.net.ssl.SSLException ->
+                    "Secure connection interrupted. Check your network and retry."
+                else ->
+                    "Could not download update (${e.javaClass.simpleName}). Please retry."
+            }
+            AppUpdateDownloadState.Failed(message)
         }
     }
 
@@ -641,6 +659,15 @@ object GitHubUpdateManager {
 
     fun clearDownloadedUpdates(context: Context) {
         File(context.filesDir, UPDATES_SUBDIR).deleteRecursively()
+    }
+
+    internal fun prepareCleanUpdatesDirectory(updatesDir: File): File? {
+        if (updatesDir.exists()) {
+            updatesDir.listFiles()?.forEach { child ->
+                child.deleteRecursively()
+            }
+        }
+        return if (updatesDir.exists() || updatesDir.mkdirs()) updatesDir else null
     }
 
     internal fun sanitizeApkFileName(rawName: String): String {
@@ -720,8 +747,10 @@ object GitHubUpdateManager {
             val conn = (urlObj.openConnection() as HttpURLConnection).apply {
                 instanceFollowRedirects = false
                 requestMethod = "GET"
-                connectTimeout = 15_000
-                readTimeout = 30_000
+                connectTimeout = 20_000
+                readTimeout = 45_000
+                setRequestProperty("Accept", "*/*")
+                setRequestProperty("Accept-Encoding", "identity")
                 setRequestProperty("User-Agent", "KiranaFlow-Android-Updater/${currentInstalledVersion()}")
             }
             val code = conn.responseCode

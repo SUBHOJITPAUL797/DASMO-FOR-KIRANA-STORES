@@ -34,6 +34,7 @@ import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Print
 import androidx.compose.material.icons.rounded.QrCode2
+import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Scale
 import androidx.compose.material.icons.rounded.Share
@@ -547,6 +548,7 @@ fun ProductEditorSheet(
         mutableStateOf(existingProduct?.stockQty?.let { if (it == 0.0) "" else it.toString() } ?: "20")
     }
     var attemptedSubmit by remember { mutableStateOf(false) }
+    var showBarcodeCapture by remember { mutableStateOf(false) }
 
     val sp = sellingPrice.toDoubleOrNull() ?: -1.0
     val cp = costPrice.toDoubleOrNull() ?: -1.0
@@ -725,12 +727,26 @@ fun ProductEditorSheet(
                         .testTag("product_barcode_input")
                 )
                 OutlinedButton(
+                    onClick = { showBarcodeCapture = true },
+                    shape = RoundedCornerShape(14.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                    modifier = Modifier
+                        .heightIn(min = 54.dp)
+                        .testTag("editor_scan_barcode_button")
+                ) {
+                    Icon(
+                        Icons.Rounded.QrCodeScanner,
+                        contentDescription = "Scan product barcode",
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                OutlinedButton(
                     onClick = {
                         barcode = BarcodeAndReceiptUtils.generateInternalBarcode(name)
                         barcodeManuallyEdited = true
                     },
                     shape = RoundedCornerShape(14.dp),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
                     modifier = Modifier
                         .heightIn(min = 54.dp)
                         .testTag("generate_barcode_button")
@@ -739,6 +755,17 @@ fun ProductEditorSheet(
                     Spacer(Modifier.width(4.dp))
                     Text("Auto", maxLines = 1, softWrap = false)
                 }
+            }
+
+            if (showBarcodeCapture) {
+                com.example.ui.scanner.SingleBarcodeCaptureDialog(
+                    onBarcodeCaptured = { captured ->
+                        barcode = captured.trim()
+                        barcodeManuallyEdited = true
+                        showBarcodeCapture = false
+                    },
+                    onDismiss = { showBarcodeCapture = false }
+                )
             }
 
             val unitPriceHint = if (unitType == ProductUnitType.LOOSE) "per kg" else "per pack"

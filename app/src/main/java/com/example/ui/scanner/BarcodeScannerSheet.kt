@@ -4,7 +4,8 @@ import android.Manifest
 import android.content.pm.PackageManager
 import android.media.AudioManager
 import android.media.ToneGenerator
-import android.util.Size
+import android.util.Log
+import android.view.ViewGroup
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.OptIn
@@ -13,23 +14,27 @@ import androidx.camera.core.CameraSelector
 import androidx.camera.core.ExperimentalGetImage
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.Preview
-import androidx.camera.core.resolutionselector.ResolutionSelector
-import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -41,33 +46,37 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.CameraAlt
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.FlashlightOff
-import androidx.compose.material.icons.rounded.FlashlightOn
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.FlashOff
+import androidx.compose.material.icons.rounded.FlashOn
+import androidx.compose.material.icons.rounded.Keyboard
+import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material.icons.rounded.QrCodeScanner
+import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material.icons.rounded.Scale
 import androidx.compose.material.icons.rounded.ShoppingBag
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledIconButton
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -75,47 +84,86 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.example.data.model.CartItem
+import com.example.data.model.CartSummary
+import com.example.data.model.Product
+import com.example.data.model.ProductUnitType
+import com.example.ui.theme.EmeraldContainer
+import com.example.ui.theme.EmeraldGreen
+import com.example.ui.theme.EmeraldGreenDeep
+import com.example.ui.theme.SaffronContainer
+import com.example.ui.theme.SaffronOrange
+import com.example.ui.theme.SaffronOrangeDeep
 import com.example.util.BarcodeAndReceiptUtils
 import com.google.mlkit.vision.barcode.BarcodeScanning
 import com.google.mlkit.vision.common.InputImage
+import kotlinx.coroutines.delay
 import java.util.concurrent.Executors
 
-@kotlin.OptIn(ExperimentalMaterial3Api::class)
+/**
+ * Full-screen Fast Scan-to-Sell POS Register.
+ *
+ * Shopkeepers point the camera at items continuously to add them straight to the active bill,
+ * adjust quantities inline, instantly add & bill any unlisted barcode, or finish with 1-tap Cash
+ * or full UPI/Checkout without ever returning to the catalog grid.
+ */
 @Composable
 fun BarcodeScannerSheet(
-    title: String = "Scan Product or Custom Barcode",
-    multiScanEnabled: Boolean = true,
-    cartItemCount: Int = 0,
-    cartTotal: Double = 0.0,
-    lastScanFeedback: String? = null,
-    onToggleMultiScan: (Boolean) -> Unit = {},
+    multiScanEnabled: Boolean,
+    cartItems: List<CartItem>,
+    cartSummary: CartSummary,
+    lastScanFeedback: String?,
+    lastScannedProductId: String?,
+    isPaused: Boolean,
+    isBusy: Boolean,
+    onToggleMultiScan: (Boolean) -> Unit,
     onBarcodeScanned: (String) -> Unit,
-    onViewBill: () -> Unit = {},
+    onIncrementPack: (Product) -> Unit,
+    onDecrementPack: (String) -> Unit,
+    onEditLooseWeight: (Product) -> Unit,
+    onRemoveCartLine: (String) -> Unit,
+    onQuickCashBill: () -> Unit,
+    onViewBill: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
-    val haptics = LocalHapticFeedback.current
+    val haptic = LocalHapticFeedback.current
+    var hasCameraPermission by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
+                PackageManager.PERMISSION_GRANTED
+        )
+    }
+    var torchEnabled by remember { mutableStateOf(false) }
+    var beepEnabled by remember { mutableStateOf(true) }
+    var showManualInput by remember { mutableStateOf(false) }
+    var manualCode by remember { mutableStateOf("") }
+    var scanFlashActive by remember { mutableStateOf(false) }
+    var lastScanPulseStamp by remember { mutableLongStateOf(0L) }
 
     val toneGenerator = remember {
-        runCatching { ToneGenerator(AudioManager.STREAM_NOTIFICATION, 80) }.getOrNull()
+        runCatching { ToneGenerator(AudioManager.STREAM_MUSIC, 85) }.getOrNull()
     }
     DisposableEffect(Unit) {
         onDispose {
@@ -123,12 +171,14 @@ fun BarcodeScannerSheet(
         }
     }
 
-    var hasCameraPermission by remember {
-        mutableStateOf(
-            ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
-                PackageManager.PERMISSION_GRANTED
-        )
+    LaunchedEffect(lastScanPulseStamp) {
+        if (lastScanPulseStamp > 0L) {
+            scanFlashActive = true
+            delay(320L)
+            scanFlashActive = false
+        }
     }
+
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
@@ -141,336 +191,941 @@ fun BarcodeScannerSheet(
         }
     }
 
-    var manualBarcode by remember { mutableStateOf("") }
-    var torchEnabled by remember { mutableStateOf(false) }
-
-    val handleDetectedCode: (String) -> Unit = { code ->
-        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-        runCatching { toneGenerator?.startTone(ToneGenerator.TONE_PROP_BEEP, 120) }
-        onBarcodeScanned(code)
+    fun triggerScanFeedbackAndDispatch(rawCode: String) {
+        val clean = rawCode.trim()
+        if (clean.isEmpty()) return
+        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+        if (beepEnabled) {
+            runCatching { toneGenerator?.startTone(ToneGenerator.TONE_PROP_BEEP, 95) }
+        }
+        lastScanPulseStamp = System.currentTimeMillis()
+        onBarcodeScanned(clean)
     }
 
-    ModalBottomSheet(
+    Dialog(
         onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = MaterialTheme.colorScheme.surface,
-        modifier = Modifier.statusBarsPadding()
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
     ) {
         Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .imePadding()
-                .navigationBarsPadding()
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+            // Top Dark Pro Scanner Section (Camera + Controls)
+            Surface(
+                color = Color(0xFF0E141B),
+                modifier = Modifier.fillMaxWidth()
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.QrCodeScanner,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary
-                    )
-                    Text(
-                        text = title,
-                        style = MaterialTheme.typography.titleLarge
-                    )
-                }
-                FilledIconButton(
-                    onClick = onDismiss,
-                    colors = IconButtonDefaults.filledIconButtonColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceVariant
-                    ),
+                Column(
                     modifier = Modifier
-                        .size(48.dp)
-                        .testTag("close_scanner_button")
+                        .fillMaxWidth()
+                        .statusBarsPadding()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Icon(Icons.Rounded.Close, contentDescription = "Close scanner")
-                }
-            }
-
-            // Continuous multi-scan toggle + scanned status bar
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                FilterChip(
-                    selected = multiScanEnabled,
-                    onClick = { onToggleMultiScan(!multiScanEnabled) },
-                    label = {
-                        Text(
-                            text = if (multiScanEnabled) "Multi-Scan: ON" else "Single Scan",
-                            style = MaterialTheme.typography.labelLarge
-                        )
-                    },
-                    modifier = Modifier.testTag("toggle_multiscan_chip")
-                )
-
-                if (cartItemCount > 0) {
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.secondaryContainer
+                    // Header bar
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.weight(1f)
                         ) {
-                            Icon(
-                                Icons.Rounded.ShoppingBag,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.secondary,
-                                modifier = Modifier.size(16.dp)
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = SaffronOrange,
+                                modifier = Modifier.size(36.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.QrCodeScanner,
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Fast Scan & Sell",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = Color.White,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = if (multiScanEnabled) "Continuous register mode" else "Single item scan",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color(0xFF94A3B8),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            // Continuous vs Single pill
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (multiScanEnabled) EmeraldGreenDeep else Color(0xFF1E293B),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable { onToggleMultiScan(!multiScanEnabled) }
+                                    .testTag("toggle_multi_scan_chip")
+                            ) {
+                                Text(
+                                    text = if (multiScanEnabled) "Multi ON" else "Single",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = Color.White,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                                )
+                            }
+
+                            IconButton(
+                                onClick = { beepEnabled = !beepEnabled },
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .testTag("scanner_beep_toggle")
+                            ) {
+                                Icon(
+                                    imageVector = if (beepEnabled) Icons.AutoMirrored.Rounded.VolumeUp else Icons.AutoMirrored.Rounded.VolumeOff,
+                                    contentDescription = if (beepEnabled) "Mute scan beep" else "Enable scan beep",
+                                    tint = if (beepEnabled) Color(0xFF4ADE80) else Color(0xFF94A3B8)
+                                )
+                            }
+
+                            IconButton(
+                                onClick = { torchEnabled = !torchEnabled },
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .testTag("scanner_torch_toggle")
+                            ) {
+                                Icon(
+                                    imageVector = if (torchEnabled) Icons.Rounded.FlashOn else Icons.Rounded.FlashOff,
+                                    contentDescription = "Toggle flashlight",
+                                    tint = if (torchEnabled) SaffronOrange else Color(0xFF94A3B8)
+                                )
+                            }
+
+                            IconButton(
+                                onClick = onDismiss,
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .testTag("scanner_close_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "Close scanner",
+                                    tint = Color.White
+                                )
+                            }
+                        }
+                    }
+
+                    // Live Camera Viewfinder Box
+                    val frameBorderColor by animateColorAsState(
+                        targetValue = when {
+                            isPaused -> Color(0xFFF59E0B)
+                            scanFlashActive -> Color(0xFF22C55E)
+                            else -> Color(0xFF334155)
+                        },
+                        animationSpec = tween(160),
+                        label = "scanner_border"
+                    )
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(216.dp)
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(Color(0xFF090D12))
+                            .border(
+                                width = if (scanFlashActive || isPaused) 2.5.dp else 1.dp,
+                                color = frameBorderColor,
+                                shape = RoundedCornerShape(18.dp)
                             )
-                            Text(
-                                text = "$cartItemCount in bill • ${BarcodeAndReceiptUtils.formatRupees(cartTotal)}",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer
+                    ) {
+                        if (hasCameraPermission) {
+                            CameraBarcodePreview(
+                                torchEnabled = torchEnabled,
+                                isPaused = isPaused,
+                                onBarcodeDetected = { raw ->
+                                    triggerScanFeedbackAndDispatch(raw)
+                                }
                             )
+                            ScannerAimOverlay(
+                                isPaused = isPaused,
+                                isFlashing = scanFlashActive
+                            )
+                        } else {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(20.dp),
+                                verticalArrangement = Arrangement.Center,
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.QrCodeScanner,
+                                    contentDescription = null,
+                                    tint = SaffronOrange,
+                                    modifier = Modifier.size(34.dp)
+                                )
+                                Spacer(Modifier.height(8.dp))
+                                Text(
+                                    text = "Camera permission needed for live barcode billing",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = Color.White,
+                                    textAlign = TextAlign.Center
+                                )
+                                Spacer(Modifier.height(10.dp))
+                                Button(
+                                    onClick = { permissionLauncher.launch(Manifest.permission.CAMERA) },
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = SaffronOrange,
+                                        contentColor = Color.White
+                                    ),
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.testTag("grant_camera_permission_button")
+                                ) {
+                                    Text("Allow Camera")
+                                }
+                            }
+                        }
+
+                        // Paused indicator badge when QuickAdd or Loose Weight sheet is open
+                        if (isPaused) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = Color(0xDD111827),
+                                modifier = Modifier
+                                    .align(Alignment.Center)
+                                    .padding(16.dp)
+                            ) {
+                                Text(
+                                    text = "Scanner paused while entering item...",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = Color(0xFFFBBF24),
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                                )
+                            }
+                        }
+
+                        // Compact "Type Code" pill inside bottom-right of viewfinder
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = Color(0xCC0F172A),
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(10.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(12.dp))
+                                .clickable { showManualInput = !showManualInput }
+                                .testTag("toggle_manual_barcode_button")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Keyboard,
+                                    contentDescription = "Type barcode manually",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Text(
+                                    text = if (showManualInput) "Hide Keypad" else "Type Code",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.White,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+
+                    // Optional manual barcode entry bar (for scratched/unreadable barcodes)
+                    AnimatedVisibility(visible = showManualInput) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .imePadding(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            OutlinedTextField(
+                                value = manualCode,
+                                onValueChange = { manualCode = it },
+                                placeholder = {
+                                    Text(
+                                        "Enter barcode (e.g. 890149... or KF-DAL-101)",
+                                        color = Color(0xFF94A3B8)
+                                    )
+                                },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                                keyboardActions = KeyboardActions(
+                                    onDone = {
+                                        if (manualCode.isNotBlank()) {
+                                            val submitted = manualCode.trim()
+                                            manualCode = ""
+                                            triggerScanFeedbackAndDispatch(submitted)
+                                        }
+                                    }
+                                ),
+                                shape = RoundedCornerShape(12.dp),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedTextColor = Color.White,
+                                    unfocusedTextColor = Color.White,
+                                    focusedContainerColor = Color(0xFF1E293B),
+                                    unfocusedContainerColor = Color(0xFF1E293B),
+                                    focusedBorderColor = SaffronOrange,
+                                    unfocusedBorderColor = Color(0xFF334155)
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("manual_barcode_input")
+                            )
+                            Button(
+                                onClick = {
+                                    if (manualCode.isNotBlank()) {
+                                        val submitted = manualCode.trim()
+                                        manualCode = ""
+                                        triggerScanFeedbackAndDispatch(submitted)
+                                    }
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = SaffronOrange,
+                                    contentColor = Color.White
+                                ),
+                                modifier = Modifier
+                                    .height(52.dp)
+                                    .testTag("manual_barcode_submit")
+                            ) {
+                                Text("Add", fontWeight = FontWeight.ExtraBold)
+                            }
                         }
                     }
                 }
             }
 
-            AnimatedVisibility(visible = !lastScanFeedback.isNullOrBlank()) {
+            // Live Feedback Toast Banner right under the camera
+            AnimatedVisibility(
+                visible = !lastScanFeedback.isNullOrBlank(),
+                enter = fadeIn(tween(150)) + slideInVertically { -it / 2 },
+                exit = fadeOut(tween(150))
+            ) {
                 Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.85f),
+                    color = EmeraldContainer,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 9.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Icon(
-                            Icons.Rounded.CheckCircle,
+                            imageVector = Icons.Rounded.CheckCircle,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.secondary,
+                            tint = EmeraldGreenDeep,
                             modifier = Modifier.size(18.dp)
                         )
                         Text(
                             text = lastScanFeedback.orEmpty(),
                             style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer,
-                            fontWeight = FontWeight.SemiBold
+                            color = EmeraldGreenDeep,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
                         )
                     }
                 }
             }
 
-            if (hasCameraPermission) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(250.dp)
-                        .clip(RoundedCornerShape(22.dp))
-                        .background(Color.Black)
-                ) {
-                    CameraBarcodePreview(
-                        torchEnabled = torchEnabled,
-                        onCodeDetected = handleDetectedCode
-                    )
-                    ScannerOverlay(modifier = Modifier.fillMaxSize())
-
-                    FilledIconButton(
-                        onClick = { torchEnabled = !torchEnabled },
-                        colors = IconButtonDefaults.filledIconButtonColors(
-                            containerColor = Color.Black.copy(alpha = 0.55f),
-                            contentColor = Color.White
-                        ),
-                        shape = CircleShape,
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(12.dp)
-                            .size(48.dp)
-                            .testTag("toggle_torch_button")
-                    ) {
-                        Icon(
-                            imageVector = if (torchEnabled) Icons.Rounded.FlashlightOn else Icons.Rounded.FlashlightOff,
-                            contentDescription = "Toggle flashlight"
-                        )
-                    }
-
-                    Surface(
-                        color = Color.Black.copy(alpha = 0.65f),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .padding(bottom = 12.dp)
-                    ) {
-                        Text(
-                            text = if (multiScanEnabled) "Scan items continuously • Auto-beep on scan"
-                            else "Point camera at EAN or KiranaFlow label",
-                            color = Color.White,
-                            style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                        )
-                    }
-                }
-            } else {
-                Surface(
-                    shape = RoundedCornerShape(20.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(20.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.CameraAlt,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(36.dp)
-                        )
-                        Text(
-                            text = "Camera permission is needed to scan barcodes live.",
-                            style = MaterialTheme.typography.bodyMedium
-                        )
-                        Button(
-                            onClick = { permissionLauncher.launch(Manifest.permission.CAMERA) },
-                            modifier = Modifier
-                                .height(48.dp)
-                                .testTag("grant_camera_permission_button")
-                        ) {
-                            Text("Enable Camera Scanner")
-                        }
-                    }
-                }
-            }
-
-            // 1-Tap Quick-Test Sample Barcodes (Encoded Weight & Shelf Labels)
+            // Live Scanned Bill Tray (Middle Scrollable List)
             Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 10.dp)
             ) {
-                Text(
-                    text = "QUICK-TAP SAMPLE STICKERS (TEST SCAN)",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontWeight = FontWeight.ExtraBold
-                )
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        .padding(bottom = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    val sampleStickers = listOf(
-                        "Potatoes 500g" to "KF-POTA-104@500G",
-                        "Onions 1kg" to "KF-ONIO-105@1KG",
-                        "Potatoes 1kg" to "KF-POTA-104@1KG",
-                        "Toor Dal Shelf" to "KF-DAL-101",
-                        "Amul Butter" to "8901262010016"
+                    Text(
+                        text = if (cartItems.isEmpty()) "Ready to Scan Items" else "Live Bill (${cartItems.size} ${if (cartItems.size == 1) "item" else "items"})",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = MaterialTheme.colorScheme.onSurface
                     )
-                    sampleStickers.forEach { (label, code) ->
+                    if (cartItems.isNotEmpty()) {
                         Surface(
-                            onClick = { handleDetectedCode(code) },
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
-                            modifier = Modifier.testTag("sample_scan_$code")
+                            shape = RoundedCornerShape(10.dp),
+                            color = EmeraldContainer
+                        ) {
+                            Text(
+                                text = "Profit ${BarcodeAndReceiptUtils.formatSignedRupees(cartSummary.netProfit)}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = EmeraldGreenDeep,
+                                fontWeight = FontWeight.ExtraBold,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                }
+
+                if (cartItems.isEmpty()) {
+                    // Clean empty-counter quick guide
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(18.dp))
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(18.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Icon(
-                                    Icons.Rounded.QrCodeScanner,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(15.dp)
+                                Surface(
+                                    shape = CircleShape,
+                                    color = SaffronContainer,
+                                    modifier = Modifier.size(36.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            Icons.Rounded.QrCodeScanner,
+                                            contentDescription = null,
+                                            tint = SaffronOrangeDeep,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = "Point at any product barcode",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.ExtraBold
+                                )
+                            }
+                            Text(
+                                text = "• Listed products beep & add to the live bill automatically.\n• Unlisted barcode? Enter name & price once — it saves to your shop catalog AND adds to this bill at the same time.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                } else {
+                    // Show newest scanned items at the top for instant visual verification
+                    val displayItems = remember(cartItems) { cartItems.asReversed() }
+                    LazyColumn(
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        contentPadding = PaddingValues(bottom = 8.dp),
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        items(displayItems, key = { it.cartKey }) { item ->
+                            val isHighlighted = item.product.id == lastScannedProductId
+                            ScannerLiveBillItemRow(
+                                item = item,
+                                isHighlighted = isHighlighted,
+                                onIncrementPack = { onIncrementPack(item.product) },
+                                onDecrementPack = { onDecrementPack(item.product.id) },
+                                onEditLooseWeight = { onEditLooseWeight(item.product) },
+                                onRemoveLine = { onRemoveCartLine(item.cartKey) }
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Sticky Bottom Cashier Checkout Bar
+            Surface(
+                color = MaterialTheme.colorScheme.surface,
+                shadowElevation = 10.dp,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (cartSummary.lines.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column {
+                                Text(
+                                    text = "${cartSummary.lines.size} ${if (cartSummary.lines.size == 1) "ITEM" else "ITEMS"} IN BILL",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontWeight = FontWeight.Bold
                                 )
                                 Text(
-                                    text = label,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.primary,
+                                    text = BarcodeAndReceiptUtils.formatRupees(cartSummary.finalTotal),
+                                    style = MaterialTheme.typography.headlineSmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
                                     fontWeight = FontWeight.ExtraBold
+                                )
+                            }
+
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                // Ultra-fast 1-tap Cash Sale button
+                                Button(
+                                    onClick = onQuickCashBill,
+                                    enabled = !isBusy,
+                                    shape = RoundedCornerShape(14.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = EmeraldGreenDeep,
+                                        contentColor = Color.White
+                                    ),
+                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+                                    modifier = Modifier
+                                        .height(50.dp)
+                                        .testTag("scanner_quick_cash_button")
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.Payments,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(Modifier.width(5.dp))
+                                    Text(
+                                        text = "Cash Bill",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+
+                                // Full Checkout (UPI QR / Bargain / Udhaar / Customer Name)
+                                Button(
+                                    onClick = onViewBill,
+                                    enabled = !isBusy,
+                                    shape = RoundedCornerShape(14.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = SaffronOrange,
+                                        contentColor = Color.White
+                                    ),
+                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+                                    modifier = Modifier
+                                        .height(50.dp)
+                                        .testTag("scanner_view_bill_button")
+                                ) {
+                                    Text(
+                                        text = "UPI / Checkout",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                    Icon(
+                                        Icons.AutoMirrored.Rounded.ArrowForward,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(17.dp)
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    Icons.Rounded.ShoppingBag,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Text(
+                                    text = "Scan first item to start billing",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable(onClick = onDismiss)
+                            ) {
+                                Text(
+                                    text = "Catalog Grid",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
                                 )
                             }
                         }
                     }
                 }
             }
+        }
+    }
+}
 
-            // Manual Barcode Entry Fallback
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                OutlinedTextField(
-                    value = manualBarcode,
-                    onValueChange = { manualBarcode = it },
-                    label = { Text("Or enter barcode manually") },
-                    placeholder = { Text("e.g. KF-POTA-104@500G or 890...") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                    keyboardActions = KeyboardActions(
-                        onDone = {
-                            if (manualBarcode.isNotBlank()) {
-                                val code = manualBarcode.trim()
-                                manualBarcode = ""
-                                handleDetectedCode(code)
-                            }
-                        }
-                    ),
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("manual_barcode_input")
+@Composable
+private fun ScannerLiveBillItemRow(
+    item: CartItem,
+    isHighlighted: Boolean,
+    onIncrementPack: () -> Unit,
+    onDecrementPack: () -> Unit,
+    onEditLooseWeight: () -> Unit,
+    onRemoveLine: () -> Unit
+) {
+    val borderColor = if (isHighlighted) EmeraldGreen else MaterialTheme.colorScheme.outline
+    val bgColor = if (isHighlighted) EmeraldContainer.copy(alpha = 0.45f) else MaterialTheme.colorScheme.surface
+
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = bgColor,
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(
+                width = if (isHighlighted) 1.5.dp else 1.dp,
+                color = borderColor,
+                shape = RoundedCornerShape(16.dp)
+            )
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = item.product.name,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
-                Button(
-                    onClick = {
-                        if (manualBarcode.isNotBlank()) {
-                            val code = manualBarcode.trim()
-                            manualBarcode = ""
-                            handleDetectedCode(code)
-                        }
-                    },
-                    enabled = manualBarcode.isNotBlank(),
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .height(54.dp)
-                        .testTag("submit_manual_barcode_button")
+                val unitSuffix = if (item.product.parsedUnitType == ProductUnitType.LOOSE) "kg" else "pack"
+                Text(
+                    text = "${item.quantityLabel} • ${BarcodeAndReceiptUtils.formatRupees(item.product.sellingPrice)}/$unitSuffix",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            if (item.product.parsedUnitType == ProductUnitType.PACK) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Text("Scan")
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable(onClick = onDecrementPack)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                Icons.Rounded.Remove,
+                                contentDescription = "Decrease quantity",
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                    Text(
+                        text = "${item.quantityUnits.toInt().coerceAtLeast(1)}",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.ExtraBold,
+                        modifier = Modifier.padding(horizontal = 6.dp)
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = SaffronOrange,
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable(onClick = onIncrementPack)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                Icons.Rounded.Add,
+                                contentDescription = "Increase quantity",
+                                tint = Color.White,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
+            } else {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = SaffronContainer,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable(onClick = onEditLooseWeight)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                Icons.Rounded.Scale,
+                                contentDescription = "Edit weight",
+                                tint = SaffronOrangeDeep,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Text(
+                                text = "Wt",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = SaffronOrangeDeep,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                    IconButton(
+                        onClick = onRemoveLine,
+                        modifier = Modifier.size(36.dp)
+                    ) {
+                        Icon(
+                            Icons.Rounded.DeleteOutline,
+                            contentDescription = "Remove item",
+                            tint = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
                 }
             }
 
-            if (cartItemCount > 0) {
-                Button(
-                    onClick = onViewBill,
-                    shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.secondary,
-                        contentColor = Color.White
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(52.dp)
-                        .testTag("scanner_view_bill_button")
+            Text(
+                text = BarcodeAndReceiptUtils.formatRupees(item.lineSubtotal),
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.ExtraBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                softWrap = false
+            )
+        }
+    }
+}
+
+/**
+ * Lightweight single-barcode capture dialog used when adding or editing a product
+ * in the Catalog screen so shopkeepers can scan factory EAN/UPC barcodes directly into the form.
+ */
+@Composable
+fun SingleBarcodeCaptureDialog(
+    onBarcodeCaptured: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
+    var hasCameraPermission by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
+                PackageManager.PERMISSION_GRANTED
+        )
+    }
+    var torchEnabled by remember { mutableStateOf(false) }
+
+    val permissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        hasCameraPermission = granted
+    }
+
+    LaunchedEffect(Unit) {
+        if (!hasCameraPermission) {
+            permissionLauncher.launch(Manifest.permission.CAMERA)
+        }
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = Color(0xFF0E141B),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "Done Scanning • View Bill (${BarcodeAndReceiptUtils.formatRupees(cartTotal)})",
-                        style = MaterialTheme.typography.labelLarge
+                        text = "Scan Product Barcode",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = Color.White,
+                        fontWeight = FontWeight.ExtraBold
                     )
+                    Row {
+                        IconButton(onClick = { torchEnabled = !torchEnabled }) {
+                            Icon(
+                                imageVector = if (torchEnabled) Icons.Rounded.FlashOn else Icons.Rounded.FlashOff,
+                                contentDescription = "Toggle flashlight",
+                                tint = if (torchEnabled) SaffronOrange else Color.White
+                            )
+                        }
+                        IconButton(onClick = onDismiss) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Close",
+                                tint = Color.White
+                            )
+                        }
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(260.dp)
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(Color.Black)
+                ) {
+                    if (hasCameraPermission) {
+                        CameraBarcodePreview(
+                            torchEnabled = torchEnabled,
+                            isPaused = false,
+                            onBarcodeDetected = { raw ->
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onBarcodeCaptured(raw)
+                            }
+                        )
+                        ScannerAimOverlay(isPaused = false, isFlashing = false)
+                    } else {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(16.dp),
+                            verticalArrangement = Arrangement.Center,
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(
+                                text = "Allow camera access to scan barcode",
+                                color = Color.White,
+                                textAlign = TextAlign.Center
+                            )
+                            Spacer(Modifier.height(10.dp))
+                            Button(onClick = { permissionLauncher.launch(Manifest.permission.CAMERA) }) {
+                                Text("Grant Camera Permission")
+                            }
+                        }
+                    }
                 }
             }
-            Spacer(modifier = Modifier.height(4.dp))
+        }
+    }
+}
+
+@Composable
+private fun ScannerAimOverlay(
+    isPaused: Boolean,
+    isFlashing: Boolean
+) {
+    val infiniteTransition = rememberInfiniteTransition(label = "laser_scan")
+    val laserProgress by infiniteTransition.animateFloat(
+        initialValue = 0.22f,
+        targetValue = 0.78f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1500, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "laser_y"
+    )
+
+    Canvas(modifier = Modifier.fillMaxSize()) {
+        val cornerLen = 28.dp.toPx()
+        val stroke = 3.5.dp.toPx()
+        val insetX = size.width * 0.14f
+        val insetY = size.height * 0.18f
+        val left = insetX
+        val right = size.width - insetX
+        val top = insetY
+        val bottom = size.height - insetY
+        val reticleColor = when {
+            isPaused -> Color(0xFFFBBF24)
+            isFlashing -> Color(0xFF4ADE80)
+            else -> Color(0xFFFC8019)
+        }
+
+        // Top-left
+        drawLine(reticleColor, Offset(left, top), Offset(left + cornerLen, top), strokeWidth = stroke)
+        drawLine(reticleColor, Offset(left, top), Offset(left, top + cornerLen), strokeWidth = stroke)
+        // Top-right
+        drawLine(reticleColor, Offset(right, top), Offset(right - cornerLen, top), strokeWidth = stroke)
+        drawLine(reticleColor, Offset(right, top), Offset(right, top + cornerLen), strokeWidth = stroke)
+        // Bottom-left
+        drawLine(reticleColor, Offset(left, bottom), Offset(left + cornerLen, bottom), strokeWidth = stroke)
+        drawLine(reticleColor, Offset(left, bottom), Offset(left, bottom - cornerLen), strokeWidth = stroke)
+        // Bottom-right
+        drawLine(reticleColor, Offset(right, bottom), Offset(right - cornerLen, bottom), strokeWidth = stroke)
+        drawLine(reticleColor, Offset(right, bottom), Offset(right, bottom - cornerLen), strokeWidth = stroke)
+
+        if (!isPaused) {
+            val y = size.height * laserProgress
+            drawLine(
+                color = if (isFlashing) Color(0xFF22C55E) else Color(0xCCFC8019),
+                start = Offset(left + 8.dp.toPx(), y),
+                end = Offset(right - 8.dp.toPx(), y),
+                strokeWidth = 2.5.dp.toPx()
+            )
         }
     }
 }
@@ -479,53 +1134,75 @@ fun BarcodeScannerSheet(
 @Composable
 private fun CameraBarcodePreview(
     torchEnabled: Boolean,
-    onCodeDetected: (String) -> Unit
+    isPaused: Boolean,
+    onBarcodeDetected: (String) -> Unit
 ) {
+    val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    val analyzerExecutor = remember { Executors.newSingleThreadExecutor() }
+    val latestIsPaused by rememberUpdatedState(isPaused)
+    val latestOnBarcodeDetected by rememberUpdatedState(onBarcodeDetected)
+    var wasPaused by remember { mutableStateOf(isPaused) }
+    var resumeGraceUntilMs by remember { mutableLongStateOf(0L) }
+    val latestResumeGraceUntilMs by rememberUpdatedState(resumeGraceUntilMs)
+
+    LaunchedEffect(isPaused) {
+        if (wasPaused && !isPaused) {
+            // Brief grace period after closing Quick-Add or Loose-Weight sheet so the item
+            // still sitting in front of the lens is not immediately scanned a second time.
+            resumeGraceUntilMs = System.currentTimeMillis() + 1800L
+        }
+        wasPaused = isPaused
+    }
+
+    val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
     val barcodeScanner = remember { BarcodeScanning.getClient() }
-    var lastScannedAt by remember { mutableLongStateOf(0L) }
-    var lastScannedCode by remember { mutableStateOf("") }
     var boundCamera by remember { mutableStateOf<Camera?>(null) }
 
     LaunchedEffect(torchEnabled, boundCamera) {
-        boundCamera?.cameraControl?.enableTorch(torchEnabled)
+        runCatching {
+            boundCamera?.cameraControl?.enableTorch(torchEnabled)
+        }
     }
 
     DisposableEffect(Unit) {
         onDispose {
-            analyzerExecutor.shutdown()
-            barcodeScanner.close()
+            runCatching { barcodeScanner.close() }
+            runCatching { analysisExecutor.shutdown() }
         }
     }
 
     AndroidView(
         factory = { ctx ->
             val previewView = PreviewView(ctx).apply {
+                layoutParams = ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
                 scaleType = PreviewView.ScaleType.FILL_CENTER
             }
+
             val cameraProviderFuture = ProcessCameraProvider.getInstance(ctx)
-            cameraProviderFuture.addListener({
-                try {
-                    val cameraProvider = cameraProviderFuture.get()
+            cameraProviderFuture.addListener(
+                {
+                    val cameraProvider = runCatching { cameraProviderFuture.get() }.getOrNull()
+                        ?: return@addListener
                     val preview = Preview.Builder().build().also {
                         it.surfaceProvider = previewView.surfaceProvider
                     }
-                    val resolutionSelector = ResolutionSelector.Builder()
-                        .setResolutionStrategy(
-                            ResolutionStrategy(
-                                Size(1280, 720),
-                                ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER
-                            )
-                        )
-                        .build()
 
-                    val analysis = ImageAnalysis.Builder()
-                        .setResolutionSelector(resolutionSelector)
+                    var lastScannedCode = ""
+                    var lastScannedAt = 0L
+
+                    val imageAnalysis = ImageAnalysis.Builder()
                         .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                         .build()
 
-                    analysis.setAnalyzer(analyzerExecutor) { imageProxy ->
+                    imageAnalysis.setAnalyzer(analysisExecutor) { imageProxy ->
+                        val nowBeforeProcess = System.currentTimeMillis()
+                        if (latestIsPaused || nowBeforeProcess < latestResumeGraceUntilMs) {
+                            imageProxy.close()
+                            return@setAnalyzer
+                        }
                         val mediaImage = imageProxy.image
                         if (mediaImage != null) {
                             val inputImage = InputImage.fromMediaImage(
@@ -534,15 +1211,27 @@ private fun CameraBarcodePreview(
                             )
                             barcodeScanner.process(inputImage)
                                 .addOnSuccessListener { barcodes ->
-                                    val value = barcodes.firstOrNull { !it.rawValue.isNullOrBlank() }?.rawValue
-                                    if (!value.isNullOrBlank()) {
-                                        val now = System.currentTimeMillis()
-                                        if (value != lastScannedCode || now - lastScannedAt > 1500L) {
-                                            lastScannedCode = value
+                                    val now = System.currentTimeMillis()
+                                    if (latestIsPaused || now < latestResumeGraceUntilMs) return@addOnSuccessListener
+                                    val firstRaw = barcodes.firstOrNull { !it.rawValue.isNullOrBlank() }?.rawValue
+                                    if (!firstRaw.isNullOrBlank()) {
+                                        // Ultra-fast dual cooldown:
+                                        // - 380ms for a DIFFERENT barcode (rapid multi-item counter scanning)
+                                        // - 1350ms for the SAME barcode (prevents accidental double-beeps)
+                                        val cooldownMs = if (firstRaw == lastScannedCode) 1350L else 380L
+                                        if (now - lastScannedAt >= cooldownMs) {
+                                            lastScannedCode = firstRaw
                                             lastScannedAt = now
-                                            onCodeDetected(value)
+                                            ContextCompat.getMainExecutor(ctx).execute {
+                                                if (!latestIsPaused && System.currentTimeMillis() >= latestResumeGraceUntilMs) {
+                                                    latestOnBarcodeDetected(firstRaw)
+                                                }
+                                            }
                                         }
                                     }
+                                }
+                                .addOnFailureListener { err ->
+                                    Log.w("BarcodeScanner", "Scan frame failed", err)
                                 }
                                 .addOnCompleteListener {
                                     imageProxy.close()
@@ -552,56 +1241,23 @@ private fun CameraBarcodePreview(
                         }
                     }
 
-                    cameraProvider.unbindAll()
-                    boundCamera = cameraProvider.bindToLifecycle(
-                        lifecycleOwner,
-                        CameraSelector.DEFAULT_BACK_CAMERA,
-                        preview,
-                        analysis
-                    )
-                } catch (_: Exception) {
-                }
-            }, ContextCompat.getMainExecutor(ctx))
+                    runCatching {
+                        cameraProvider.unbindAll()
+                        boundCamera = cameraProvider.bindToLifecycle(
+                            lifecycleOwner,
+                            CameraSelector.DEFAULT_BACK_CAMERA,
+                            preview,
+                            imageAnalysis
+                        )
+                    }.onFailure { err ->
+                        Log.e("BarcodeScanner", "Failed to bind CameraX", err)
+                    }
+                },
+                ContextCompat.getMainExecutor(ctx)
+            )
+
             previewView
         },
         modifier = Modifier.fillMaxSize()
     )
-}
-
-@Composable
-private fun ScannerOverlay(modifier: Modifier = Modifier) {
-    val transition = rememberInfiniteTransition(label = "scanBeam")
-    val beamProgress by transition.animateFloat(
-        initialValue = 0.2f,
-        targetValue = 0.8f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1500, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "beamY"
-    )
-    val accent = MaterialTheme.colorScheme.primary
-
-    Canvas(modifier = modifier) {
-        val boxW = size.width * 0.72f
-        val boxH = size.height * 0.56f
-        val left = (size.width - boxW) / 2f
-        val top = (size.height - boxH) / 2f
-
-        drawRoundRect(
-            color = Color.White.copy(alpha = 0.75f),
-            topLeft = Offset(left, top),
-            size = androidx.compose.ui.geometry.Size(boxW, boxH),
-            cornerRadius = CornerRadius(24f, 24f),
-            style = Stroke(width = 4f)
-        )
-
-        val beamY = top + (boxH * beamProgress)
-        drawLine(
-            color = accent,
-            start = Offset(left + 14f, beamY),
-            end = Offset(left + boxW - 14f, beamY),
-            strokeWidth = 5f
-        )
-    }
 }
