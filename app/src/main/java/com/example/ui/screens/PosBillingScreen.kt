@@ -221,7 +221,7 @@ fun PosBillingScreen(
                                 shape = RoundedCornerShape(13.dp),
                                 color = if (customLogoBitmap != null) Color.White else SaffronOrange,
                                 modifier = Modifier
-                                    .size(44.dp)
+                                    .size(48.dp)
                                     .clip(RoundedCornerShape(13.dp))
                                     .clickable(onClick = onOpenLogoStudio)
                                     .testTag("header_shop_logo_badge")
@@ -820,7 +820,7 @@ private fun HeaderActionIcon(
         shape = RoundedCornerShape(13.dp),
         color = bgColor,
         modifier = Modifier
-            .size(44.dp)
+            .size(48.dp)
             .clip(RoundedCornerShape(13.dp))
             .clickable(onClick = onClick)
             .testTag(testTag)
@@ -863,7 +863,7 @@ private fun QuickCategoryPill(
         shape = RoundedCornerShape(14.dp),
         color = bgColor,
         modifier = Modifier
-            .heightIn(min = 40.dp)
+            .heightIn(min = 48.dp)
             .clip(RoundedCornerShape(14.dp))
             .border(1.dp, borderColor, RoundedCornerShape(14.dp))
             .clickable(onClick = onClick)
@@ -904,7 +904,7 @@ private fun QuickToolActionPill(
         shape = RoundedCornerShape(14.dp),
         color = bgColor,
         modifier = Modifier
-            .heightIn(min = 40.dp)
+            .heightIn(min = 48.dp)
             .clip(RoundedCornerShape(14.dp))
             .border(1.dp, accentColor.copy(alpha = 0.25f), RoundedCornerShape(14.dp))
             .clickable(onClick = onClick)
@@ -1314,7 +1314,7 @@ private fun QuickCommerceProductCard(
                         color = if (isInCart) EmeraldGreenDeep else Color.White,
                         shadowElevation = 1.dp,
                         modifier = Modifier
-                            .height(40.dp)
+                            .heightIn(min = 48.dp)
                             .clip(RoundedCornerShape(12.dp))
                             .border(
                                 width = 1.2.dp,
@@ -1351,7 +1351,7 @@ private fun QuickCommerceProductCard(
                             color = Color.White,
                             shadowElevation = 1.dp,
                             modifier = Modifier
-                                .height(40.dp)
+                                .heightIn(min = 48.dp)
                                 .clip(RoundedCornerShape(12.dp))
                                 .border(
                                     1.2.dp,
@@ -1386,14 +1386,14 @@ private fun QuickCommerceProductCard(
                             shape = RoundedCornerShape(12.dp),
                             color = EmeraldGreenDeep,
                             shadowElevation = 2.dp,
-                            modifier = Modifier.height(40.dp)
+                            modifier = Modifier.heightIn(min = 48.dp)
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 IconButton(
                                     onClick = onDecrementPack,
-                                    modifier = Modifier.size(36.dp)
+                                    modifier = Modifier.size(48.dp)
                                 ) {
                                     Icon(
                                         Icons.Rounded.Remove,
@@ -1411,7 +1411,7 @@ private fun QuickCommerceProductCard(
                                 )
                                 IconButton(
                                     onClick = onAddPack,
-                                    modifier = Modifier.size(36.dp)
+                                    modifier = Modifier.size(48.dp)
                                 ) {
                                     Icon(
                                         Icons.Rounded.Add,

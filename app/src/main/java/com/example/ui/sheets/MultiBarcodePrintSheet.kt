@@ -6,6 +6,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -525,7 +526,7 @@ private fun MultiStickerItemRow(
                 ) {
                     IconButton(
                         onClick = { onCopiesChange(copies - 1) },
-                        modifier = Modifier.size(44.dp)
+                        modifier = Modifier.size(48.dp)
                     ) {
                         Icon(Icons.Rounded.Remove, contentDescription = "Fewer stickers", modifier = Modifier.size(18.dp))
                     }
@@ -537,7 +538,7 @@ private fun MultiStickerItemRow(
                     )
                     IconButton(
                         onClick = { onCopiesChange(copies + 1) },
-                        modifier = Modifier.size(44.dp)
+                        modifier = Modifier.size(48.dp)
                     ) {
                         Icon(Icons.Rounded.Add, contentDescription = "More stickers", modifier = Modifier.size(18.dp))
                     }
@@ -555,6 +556,7 @@ private fun MultiStickerItemRow(
                             shape = RoundedCornerShape(10.dp),
                             color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface,
                             modifier = Modifier
+                                .heightIn(min = 48.dp)
                                 .clip(RoundedCornerShape(10.dp))
                                 .border(
                                     1.dp,
@@ -563,13 +565,15 @@ private fun MultiStickerItemRow(
                                 )
                                 .clickable { onPresetChange(preset) }
                         ) {
-                            Text(
-                                text = preset.chipLabel,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = if (active) Color.White else MaterialTheme.colorScheme.onSurface,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                            )
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = preset.chipLabel,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (active) Color.White else MaterialTheme.colorScheme.onSurface,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                )
+                            }
                         }
                     }
                 }

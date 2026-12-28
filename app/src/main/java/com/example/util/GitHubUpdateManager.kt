@@ -253,6 +253,57 @@ object GitHubUpdateManager {
         return match.groupValues[1].lowercase(Locale.ROOT)
     }
 
+    fun formatReleaseNotesForDisplay(rawNotes: String): String {
+        val cleanedLines = rawNotes
+            .replace("\r\n", "\n")
+            .lineSequence()
+            .map { it.trim() }
+            .filterNot { line ->
+                val lower = line.lowercase(Locale.ROOT)
+                lower.startsWith("**full changelog**") ||
+                    lower.startsWith("full changelog:") ||
+                    lower.contains("/compare/") ||
+                    Regex("^https?://\\S+$").matches(line)
+            }
+            .map { line ->
+                var clean = line
+                if (clean.startsWith("### ")) clean = clean.removePrefix("### ").trim()
+                else if (clean.startsWith("## ")) clean = clean.removePrefix("## ").trim()
+                else if (clean.startsWith("# ")) clean = clean.removePrefix("# ").trim()
+                if (clean.startsWith("- ") || clean.startsWith("* ")) {
+                    clean = "• " + clean.substring(2).trim()
+                }
+                clean = clean
+                    .replace("**", "")
+                    .replace("`", "")
+                    .replace(Regex("https?://\\S+"), "")
+                    .trim()
+                clean
+            }
+            .toList()
+
+        val collapsed = buildString {
+            var lastWasBlank = true
+            for (line in cleanedLines) {
+                if (line.isBlank()) {
+                    if (!lastWasBlank) {
+                        append('\n')
+                        lastWasBlank = true
+                    }
+                } else {
+                    if (isNotEmpty() && lastWasBlank && last() != '\n') append('\n')
+                    append(line)
+                    append('\n')
+                    lastWasBlank = false
+                }
+            }
+        }.trim()
+
+        return collapsed.ifBlank {
+            "Performance improvements, smoother billing flows, and stability updates."
+        }
+    }
+
     fun parseReleaseJson(jsonString: String): GitHubReleaseInfo {
         val obj = JSONObject(jsonString)
         return parseReleaseObject(obj)

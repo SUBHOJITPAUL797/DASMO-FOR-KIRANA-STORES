@@ -63,6 +63,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -213,7 +214,7 @@ fun CartCheckoutSheet(
                             softWrap = false
                         )
                     }
-                    IconButton(onClick = onDismiss, modifier = Modifier.size(44.dp)) {
+                    IconButton(onClick = onDismiss, modifier = Modifier.size(48.dp)) {
                         Icon(Icons.Rounded.Close, contentDescription = "Close bill")
                     }
                 }
@@ -297,7 +298,7 @@ fun CartCheckoutSheet(
                                 ) {
                                     IconButton(
                                         onClick = { onDecrementPack(item.product.id) },
-                                        modifier = Modifier.size(44.dp)
+                                        modifier = Modifier.size(48.dp)
                                     ) {
                                         Icon(
                                             Icons.Rounded.Remove,
@@ -312,7 +313,7 @@ fun CartCheckoutSheet(
                                     )
                                     IconButton(
                                         onClick = { onIncrementPack(item.product) },
-                                        modifier = Modifier.size(44.dp)
+                                        modifier = Modifier.size(48.dp)
                                     ) {
                                         Icon(
                                             Icons.Rounded.Add,
@@ -777,9 +778,11 @@ fun BillReceiptSheet(
     shopProfile: ShopProfile?,
     customLogoBitmap: android.graphics.Bitmap? = null,
     onSettleUdhaar: (PaymentMethod) -> Unit = {},
+    onRefundBill: (() -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
     val effectiveShop = remember(shopProfile, bill.userId) {
         BarcodeAndReceiptUtils.resolveEffectiveShopProfile(context, shopProfile, bill.userId)
     }
@@ -788,6 +791,8 @@ fun BillReceiptSheet(
     }
     val items = remember(bill) { bill.parsedItems() }
     val isUdhaar = bill.parsedPaymentMethod == PaymentMethod.UDHAAR
+    var showRefundConfirm by remember { mutableStateOf(false) }
+    var isSharingReceipt by remember { mutableStateOf(false) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -1097,8 +1102,15 @@ fun BillReceiptSheet(
             ) {
                 Button(
                     onClick = {
-                        BarcodeAndReceiptUtils.shareBillReceipt(context, bill, effectiveShop, preferWhatsApp = true)
+                        if (!isSharingReceipt) {
+                            scope.launch {
+                                isSharingReceipt = true
+                                BarcodeAndReceiptUtils.shareBillReceiptAsync(context, bill, effectiveShop, preferWhatsApp = true)
+                                isSharingReceipt = false
+                            }
+                        }
                     },
+                    enabled = !isSharingReceipt,
                     shape = RoundedCornerShape(14.dp),
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
                     colors = ButtonDefaults.buttonColors(
@@ -1113,7 +1125,7 @@ fun BillReceiptSheet(
                     Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        text = if (isUdhaar) "Send Reminder" else "WhatsApp",
+                        text = if (isSharingReceipt) "Preparing..." else if (isUdhaar) "Send Reminder" else "WhatsApp",
                         maxLines = 1,
                         softWrap = false,
                         overflow = TextOverflow.Ellipsis
@@ -1143,8 +1155,15 @@ fun BillReceiptSheet(
 
             OutlinedButton(
                 onClick = {
-                    BarcodeAndReceiptUtils.shareBillReceipt(context, bill, effectiveShop, preferWhatsApp = false)
+                    if (!isSharingReceipt) {
+                        scope.launch {
+                            isSharingReceipt = true
+                            BarcodeAndReceiptUtils.shareBillReceiptAsync(context, bill, effectiveShop, preferWhatsApp = false)
+                            isSharingReceipt = false
+                        }
+                    }
                 },
+                enabled = !isSharingReceipt,
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1152,9 +1171,42 @@ fun BillReceiptSheet(
             ) {
                 Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
-                Text("Share via Other Apps", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(if (isSharingReceipt) "Preparing Receipt..." else "Share via Other Apps", maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+
+            if (onRefundBill != null) {
+                OutlinedButton(
+                    onClick = { showRefundConfirm = true },
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        contentColor = MaterialTheme.colorScheme.error
+                    ),
+                    border = androidx.compose.foundation.BorderStroke(
+                        1.dp,
+                        MaterialTheme.colorScheme.error.copy(alpha = 0.45f)
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("refund_bill_button")
+                ) {
+                    Icon(Icons.Rounded.DeleteOutline, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Cancel & Refund Bill", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
             }
         }
+    }
+
+    if (showRefundConfirm && onRefundBill != null) {
+        ConfirmRefundBillDialog(
+            bill = bill,
+            onConfirm = {
+                showRefundConfirm = false
+                onRefundBill()
+            },
+            onDismiss = { showRefundConfirm = false }
+        )
     }
 }
 
@@ -1276,7 +1328,7 @@ fun ShopSettingsSheet(
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                             modifier = Modifier
                                 .padding(top = 4.dp)
-                                .heightIn(min = 42.dp)
+                                .heightIn(min = 48.dp)
                                 .testTag("open_logo_studio_button")
                         ) {
                             Text(

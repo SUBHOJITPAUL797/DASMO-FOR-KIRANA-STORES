@@ -7,6 +7,7 @@ import com.example.data.model.AuditLog
 import com.example.data.model.Bill
 import com.example.data.model.CartItem
 import com.example.data.model.CartSummary
+import com.example.data.model.CustomerKhataSummary
 import com.example.data.model.LooseEntryMode
 import com.example.data.model.ParkedCartTicket
 import com.example.data.model.PaymentMethod
@@ -47,7 +48,8 @@ sealed interface ScanResolution {
 class PosViewModel(
     private val repository: KiranaRepository,
     private val currentUserId: String,
-    initialDisplayName: String?
+    private val initialDisplayName: String?,
+    private val appContext: android.content.Context? = null
 ) : ViewModel() {
 
     private val _localProfileOverride = MutableStateFlow<ShopProfile?>(null)
@@ -138,9 +140,44 @@ class PosViewModel(
     private val _events = MutableSharedFlow<String>()
     val events = _events.asSharedFlow()
 
+    private val _showOfflineMigrationPrompt = MutableStateFlow(false)
+    val showOfflineMigrationPrompt: StateFlow<Boolean> = _showOfflineMigrationPrompt.asStateFlow()
+
     init {
+        _parkedCarts.value = KiranaRepository.loadParkedCartsLocal(appContext, currentUserId)
         viewModelScope.launch {
             repository.ensureProfileInitialized(currentUserId, initialDisplayName)
+            if (!KiranaRepository.isOfflineMigrationDismissed(appContext, currentUserId) &&
+                repository.hasOfflineDataToMigrate(currentUserId)
+            ) {
+                _showOfflineMigrationPrompt.value = true
+            }
+        }
+    }
+
+    fun dismissOfflineMigrationPrompt() {
+        _showOfflineMigrationPrompt.value = false
+        KiranaRepository.setOfflineMigrationDismissed(appContext, currentUserId, true)
+    }
+
+    fun migrateOfflineDataToCurrentAccount(onMigrated: () -> Unit = {}) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository.migrateOfflineDataToUser(currentUserId, appContext)
+            _isBusy.value = false
+            _showOfflineMigrationPrompt.value = false
+            res.onSuccess { msg ->
+                _parkedCarts.value = KiranaRepository.loadParkedCartsLocal(appContext, currentUserId)
+                _localProfileOverride.value = KiranaRepository.loadLocalProfile(
+                    appContext,
+                    currentUserId,
+                    initialDisplayName
+                )
+                onMigrated()
+                _events.emit(msg)
+            }.onFailure { err ->
+                _events.emit(err.localizedMessage ?: "Could not migrate offline data")
+            }
         }
     }
 
@@ -311,7 +348,12 @@ class PosViewModel(
     fun parkCurrentCart(customerLabel: String = "") {
         val currentItems = _cartItems.value
         if (currentItems.isEmpty()) return
-        val ticketNumber = _parkedCarts.value.size + 1
+        val lastSeq = KiranaRepository.getLastParkedTicketSeqLocal(appContext, currentUserId)
+        val ticketNumber = KiranaRepository.computeNextParkedTicketNumber(
+            existingLabels = _parkedCarts.value.map { it.customerLabel },
+            lastSavedSeq = lastSeq
+        )
+        KiranaRepository.saveParkedTicketSeqLocal(appContext, currentUserId, ticketNumber)
         val label = customerLabel.trim().ifBlank { "Hold Bill #$ticketNumber" }
         val ticket = ParkedCartTicket(
             id = "park_${System.nanoTime()}",
@@ -321,6 +363,7 @@ class PosViewModel(
             parkedAtMillis = System.currentTimeMillis()
         )
         _parkedCarts.update { listOf(ticket) + it }
+        KiranaRepository.saveParkedCartsLocal(appContext, currentUserId, _parkedCarts.value)
         clearCart()
         viewModelScope.launch {
             _events.emit("Bill parked under '$label' — counter ready for next customer!")
@@ -331,10 +374,15 @@ class PosViewModel(
         val target = _parkedCarts.value.firstOrNull { it.id == ticketId } ?: return
         val activeItems = _cartItems.value
         if (activeItems.isNotEmpty()) {
-            // Auto-park currently active cart so no items are lost
+            val lastSeq = KiranaRepository.getLastParkedTicketSeqLocal(appContext, currentUserId)
+            val autoNum = KiranaRepository.computeNextParkedTicketNumber(
+                existingLabels = _parkedCarts.value.map { it.customerLabel },
+                lastSavedSeq = lastSeq
+            )
+            KiranaRepository.saveParkedTicketSeqLocal(appContext, currentUserId, autoNum)
             val autoTicket = ParkedCartTicket(
                 id = "park_${System.nanoTime()}",
-                customerLabel = "Previous Counter Bill",
+                customerLabel = "Hold Bill #$autoNum",
                 items = activeItems,
                 negotiatedTotal = _negotiatedTotal.value,
                 parkedAtMillis = System.currentTimeMillis()
@@ -343,15 +391,48 @@ class PosViewModel(
         } else {
             _parkedCarts.update { list -> list.filterNot { it.id == ticketId } }
         }
-        _cartItems.value = target.items
-        _negotiatedTotal.value = target.negotiatedTotal
+        KiranaRepository.saveParkedCartsLocal(appContext, currentUserId, _parkedCarts.value)
+
+        // Reconcile parked items with latest catalog prices/stock
+        val latestProducts = (productsState.value as? UiState.Success)?.data.orEmpty()
+        val productsById = latestProducts.associateBy { it.id }
+        var repricedCount = 0
+        var removedCount = 0
+        val reconciledItems = target.items.mapNotNull { item ->
+            if (item.product.id.startsWith("custom_")) {
+                item
+            } else {
+                val live = productsById[item.product.id]
+                if (live == null) {
+                    removedCount++
+                    null
+                } else {
+                    if (kotlin.math.abs(live.sellingPrice - item.product.sellingPrice) > 0.01) {
+                        repricedCount++
+                    }
+                    item.copy(product = live)
+                }
+            }
+        }
+        _cartItems.value = reconciledItems
+        _negotiatedTotal.value = if (repricedCount == 0 && removedCount == 0) target.negotiatedTotal else null
         viewModelScope.launch {
-            _events.emit("Resumed ${target.customerLabel} (${target.items.size} items)")
+            if (reconciledItems.isEmpty()) {
+                _events.emit("All items in ${target.customerLabel} were removed from catalog")
+            } else {
+                val notes = buildList {
+                    if (repricedCount > 0) add("$repricedCount updated price(s)")
+                    if (removedCount > 0) add("$removedCount removed item(s)")
+                }
+                val noteSuffix = if (notes.isNotEmpty()) " • Refreshed: ${notes.joinToString(", ")}" else ""
+                _events.emit("Resumed ${target.customerLabel} (${reconciledItems.size} items)$noteSuffix")
+            }
         }
     }
 
     fun discardParkedCart(ticketId: String) {
         _parkedCarts.update { list -> list.filterNot { it.id == ticketId } }
+        KiranaRepository.saveParkedCartsLocal(appContext, currentUserId, _parkedCarts.value)
     }
 
     fun settleUdhaarBill(bill: Bill, settledVia: PaymentMethod) {
@@ -365,6 +446,36 @@ class PosViewModel(
         }
     }
 
+    fun settleCustomerUdhaar(customerName: String, bills: List<Bill>, settledVia: PaymentMethod) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val result = repository.settleCustomerUdhaarBills(currentUserId, customerName, bills, settledVia)
+            _isBusy.value = false
+            result.onSuccess { count ->
+                _events.emit("Settled $count due bill${if (count == 1) "" else "s"} for $customerName via ${settledVia.label}!")
+            }.onFailure { err ->
+                _events.emit(err.localizedMessage ?: "Failed to settle customer Khata")
+            }
+        }
+    }
+
+    fun refundBill(bill: Bill, onRefunded: () -> Unit = {}) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val result = repository.refundBill(currentUserId, bill)
+            _isBusy.value = false
+            result.onSuccess {
+                if (_lastCompletedBill.value?.id == bill.id) {
+                    _lastCompletedBill.value = null
+                }
+                _events.emit("Bill #${bill.billNumber} refunded & stock restored!")
+                onRefunded()
+            }.onFailure { err ->
+                _events.emit(err.localizedMessage ?: "Could not refund bill")
+            }
+        }
+    }
+
     fun completeCheckout(
         customerName: String,
         paymentMethod: PaymentMethod
@@ -374,8 +485,7 @@ class PosViewModel(
 
         viewModelScope.launch {
             _isBusy.value = true
-            val billCount = (billsState.value as? UiState.Success)?.data?.size ?: 0
-            val billNumber = "KF-${1001 + billCount}"
+            val billNumber = repository.getNextBillNumber(currentUserId)
             val result = repository.finalizeBill(
                 userId = currentUserId,
                 billNumber = billNumber,
@@ -509,13 +619,28 @@ class PosViewModel(
         }
     }
 
-    fun deleteProduct(product: Product) {
+    fun deleteProduct(product: Product, onDeleted: ((Product) -> Unit)? = null) {
         viewModelScope.launch {
             val result = repository.deleteProduct(currentUserId, product)
             result.onSuccess {
-                _events.emit("Deleted ${product.name}")
+                if (onDeleted != null) {
+                    onDeleted(product)
+                } else {
+                    _events.emit("Deleted ${product.name}")
+                }
             }.onFailure { err ->
                 _events.emit(err.localizedMessage ?: "Delete failed")
+            }
+        }
+    }
+
+    fun restoreDeletedProduct(product: Product) {
+        viewModelScope.launch {
+            val result = repository.restoreDeletedProduct(currentUserId, product)
+            result.onSuccess {
+                _events.emit("Restored ${product.name}")
+            }.onFailure { err ->
+                _events.emit(err.localizedMessage ?: "Could not restore ${product.name}")
             }
         }
     }
@@ -580,7 +705,7 @@ class PosViewModel(
     fun exportBackupToUri(context: android.content.Context, targetUri: android.net.Uri) {
         viewModelScope.launch {
             _isBusy.value = true
-            val exported = repository.exportLocalBackupJson(currentUserId)
+            val exported = repository.exportLocalBackupJson(currentUserId, context)
             exported.onSuccess { jsonStr ->
                 val writeResult = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                     runCatching {
@@ -591,7 +716,7 @@ class PosViewModel(
                 }
                 _isBusy.value = false
                 writeResult.onSuccess {
-                    _events.emit("Local shop backup exported to JSON!")
+                    _events.emit("Full shop backup (items, bills, profile & logo) exported!")
                 }.onFailure { err ->
                     _events.emit("Backup write failed: ${err.localizedMessage}")
                 }
@@ -602,21 +727,47 @@ class PosViewModel(
         }
     }
 
-    fun importBackupFromUri(context: android.content.Context, sourceUri: android.net.Uri) {
+    fun importBackupFromUri(
+        context: android.content.Context,
+        sourceUri: android.net.Uri,
+        onBackupRestored: () -> Unit = {}
+    ) {
         viewModelScope.launch {
             _isBusy.value = true
             val readResult = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                 runCatching {
-                    context.contentResolver.openInputStream(sourceUri)?.bufferedReader()?.use {
-                        it.readText()
+                    val maxBytes = 5 * 1024 * 1024
+                    context.contentResolver.openInputStream(sourceUri)?.use { stream ->
+                        val buffer = java.io.ByteArrayOutputStream()
+                        val chunk = ByteArray(8192)
+                        var total = 0
+                        while (true) {
+                            val read = stream.read(chunk)
+                            if (read <= 0) break
+                            total += read
+                            if (total > maxBytes) {
+                                error("Backup file is too large (max 5 MB).")
+                            }
+                            buffer.write(chunk, 0, read)
+                        }
+                        buffer.toString(Charsets.UTF_8.name())
                     } ?: error("Could not read selected backup file")
                 }
             }
             readResult.onSuccess { rawJson ->
-                val importRes = repository.importLocalBackupJson(currentUserId, rawJson)
+                val importRes = repository.importLocalBackupJson(currentUserId, rawJson, context)
                 _isBusy.value = false
-                importRes.onSuccess { msg ->
-                    _events.emit(msg)
+                importRes.onSuccess { summary ->
+                    summary.restoredProfile?.let { restored ->
+                        _localProfileOverride.value = restored
+                    }
+                    summary.parkedCartsRestored?.let { restoredCarts ->
+                        _parkedCarts.value = restoredCarts
+                    }
+                    if (summary.logoRestored || summary.restoredProfile != null) {
+                        onBackupRestored()
+                    }
+                    _events.emit(summary.message)
                 }.onFailure { err ->
                     _events.emit("Invalid backup file: ${err.localizedMessage}")
                 }
@@ -636,6 +787,22 @@ class PosViewModel(
                 return KiranaRepository.roundTwo(optionalCostPrice)
             }
             return KiranaRepository.roundTwo((sellingPrice * 0.85).coerceAtLeast(0.0))
+        }
+
+        fun groupPendingUdhaarByCustomer(bills: List<Bill>): List<CustomerKhataSummary> {
+            return bills
+                .filter { it.parsedPaymentMethod == PaymentMethod.UDHAAR }
+                .groupBy { it.customerName.trim().ifBlank { "Walk-in Customer" }.lowercase(Locale.ROOT) }
+                .values
+                .map { customerBills ->
+                    val displayName = customerBills.first().customerName.trim().ifBlank { "Walk-in Customer" }
+                    CustomerKhataSummary(
+                        customerName = displayName,
+                        totalDue = KiranaRepository.roundTwo(customerBills.sumOf { it.finalTotal }),
+                        pendingBills = customerBills.sortedByDescending { it.createdAt?.seconds ?: 0L }
+                    )
+                }
+                .sortedByDescending { it.totalDue }
         }
     }
 }

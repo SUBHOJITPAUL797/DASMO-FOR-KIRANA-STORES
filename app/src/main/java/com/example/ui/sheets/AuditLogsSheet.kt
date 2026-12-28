@@ -329,6 +329,11 @@ private fun AuditLogRow(log: AuditLog) {
             MaterialTheme.colorScheme.secondary,
             MaterialTheme.colorScheme.secondaryContainer
         )
+        AuditEventType.BILL_REFUNDED -> Triple(
+            Icons.Rounded.DeleteOutline,
+            MaterialTheme.colorScheme.error,
+            MaterialTheme.colorScheme.errorContainer
+        )
         AuditEventType.DISCOUNT_APPLIED -> Triple(
             Icons.Rounded.LocalOffer,
             MaterialTheme.colorScheme.primary,
@@ -348,6 +353,11 @@ private fun AuditLogRow(log: AuditLog) {
             Icons.Rounded.DeleteOutline,
             MaterialTheme.colorScheme.error,
             MaterialTheme.colorScheme.errorContainer
+        )
+        AuditEventType.PRODUCT_RESTORED -> Triple(
+            Icons.Rounded.AddCircleOutline,
+            Color(0xFF059669),
+            Color(0xFFD1FAE5)
         )
         AuditEventType.STICKERS_PRINTED -> Triple(
             Icons.Rounded.Print,
@@ -406,9 +416,13 @@ private fun AuditLogRow(log: AuditLog) {
                 )
             }
 
-            if (log.amount > 0.01) {
+            if (kotlin.math.abs(log.amount) > 0.01) {
                 Text(
-                    text = BarcodeAndReceiptUtils.formatRupees(log.amount),
+                    text = if (log.amount < 0.0) {
+                        BarcodeAndReceiptUtils.formatSignedRupees(log.amount)
+                    } else {
+                        BarcodeAndReceiptUtils.formatRupees(log.amount)
+                    },
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold,
                     color = tint

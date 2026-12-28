@@ -52,11 +52,18 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -86,35 +93,57 @@ fun ShopLogoStudioSheet(
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var config by remember(userId) {
         mutableStateOf(ShopLogoGenerator.loadLogoConfig(context, userId))
     }
     var uploadedRawBitmap by remember(userId) {
-        mutableStateOf(ShopLogoGenerator.loadUploadedRawLogo(context))
+        mutableStateOf<Bitmap?>(null)
+    }
+    var isProcessingLogo by remember { mutableStateOf(false) }
+
+    LaunchedEffect(userId) {
+        uploadedRawBitmap = withContext(Dispatchers.IO) {
+            ShopLogoGenerator.loadUploadedRawLogo(context)
+        }
     }
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
         if (uri != null) {
-            val savedRaw = ShopLogoGenerator.saveUploadedRawLogo(context, uri)
-            if (savedRaw != null) {
-                uploadedRawBitmap = savedRaw
-                config = config.copy(
-                    motif = LogoCenterMotif.UPLOADED_PHOTO,
-                    removePhotoBg = true
-                )
+            scope.launch {
+                isProcessingLogo = true
+                val savedRaw = withContext(Dispatchers.IO) {
+                    ShopLogoGenerator.saveUploadedRawLogo(context, uri)
+                }
+                if (savedRaw != null) {
+                    uploadedRawBitmap = savedRaw
+                    config = config.copy(
+                        motif = LogoCenterMotif.UPLOADED_PHOTO,
+                        removePhotoBg = true
+                    )
+                }
+                isProcessingLogo = false
             }
         }
     }
 
-    val liveLogoBitmap = remember(shopName, config, uploadedRawBitmap) {
-        ShopLogoGenerator.renderCustomLogoBitmap(
-            shopName = shopName,
-            config = config,
-            uploadedPhoto = uploadedRawBitmap,
-            sizePx = 420
-        )
+    var liveLogoBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    LaunchedEffect(shopName, config, uploadedRawBitmap) {
+        isProcessingLogo = true
+        // Tiny debounce keeps slider drags smooth without queuing redundant flood-fills
+        delay(55)
+        val rendered = withContext(Dispatchers.Default) {
+            ShopLogoGenerator.renderCustomLogoBitmap(
+                shopName = shopName,
+                config = config,
+                uploadedPhoto = uploadedRawBitmap,
+                sizePx = 420
+            )
+        }
+        liveLogoBitmap = rendered
+        isProcessingLogo = false
     }
 
     ModalBottomSheet(
@@ -210,13 +239,22 @@ fun ShopLogoStudioSheet(
                         contentAlignment = Alignment.Center
                     ) {
                         CheckerboardBackdrop(modifier = Modifier.fillMaxSize())
-                        Image(
-                            bitmap = liveLogoBitmap.asImageBitmap(),
-                            contentDescription = "Live custom shop logo preview",
-                            modifier = Modifier
-                                .size(144.dp)
-                                .padding(4.dp)
-                        )
+                        val previewBmp = liveLogoBitmap
+                        if (previewBmp != null) {
+                            Image(
+                                bitmap = previewBmp.asImageBitmap(),
+                                contentDescription = "Live custom shop logo preview",
+                                modifier = Modifier
+                                    .size(144.dp)
+                                    .padding(4.dp)
+                            )
+                        }
+                        if (isProcessingLogo) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(28.dp),
+                                strokeWidth = 3.dp
+                            )
+                        }
                     }
 
                     Text(
@@ -611,6 +649,7 @@ fun ShopLogoStudioSheet(
                         config = ShopLogoConfig()
                         onLogoReset()
                     },
+                    enabled = !isProcessingLogo,
                     shape = RoundedCornerShape(14.dp),
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
                     modifier = Modifier
@@ -630,11 +669,26 @@ fun ShopLogoStudioSheet(
 
                 Button(
                     onClick = {
-                        ShopLogoGenerator.saveLogoConfig(context, userId, config)
-                        ShopLogoGenerator.saveFinalCustomLogoBitmap(context, liveLogoBitmap)
-                        onLogoSaved(liveLogoBitmap)
-                        onDismiss()
+                        scope.launch {
+                            isProcessingLogo = true
+                            val finalBmp = liveLogoBitmap ?: withContext(Dispatchers.Default) {
+                                ShopLogoGenerator.renderCustomLogoBitmap(
+                                    shopName = shopName,
+                                    config = config,
+                                    uploadedPhoto = uploadedRawBitmap,
+                                    sizePx = 420
+                                )
+                            }
+                            withContext(Dispatchers.IO) {
+                                ShopLogoGenerator.saveLogoConfig(context, userId, config)
+                                ShopLogoGenerator.saveFinalCustomLogoBitmap(context, finalBmp)
+                            }
+                            isProcessingLogo = false
+                            onLogoSaved(finalBmp)
+                            onDismiss()
+                        }
                     },
+                    enabled = !isProcessingLogo,
                     shape = RoundedCornerShape(14.dp),
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                     colors = ButtonDefaults.buttonColors(

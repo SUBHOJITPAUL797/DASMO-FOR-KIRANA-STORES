@@ -86,6 +86,7 @@ fun CatalogScreen(
 ) {
     var search by remember { mutableStateOf("") }
     var filter by remember { mutableStateOf(CatalogFilter.ALL) }
+    var pendingDeleteProduct by remember { mutableStateOf<Product?>(null) }
 
     Box(modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
@@ -125,7 +126,7 @@ fun CatalogScreen(
                                 color = EmeraldGreen,
                                 shadowElevation = 2.dp,
                                 modifier = Modifier
-                                    .heightIn(min = 46.dp)
+                                    .heightIn(min = 48.dp)
                                     .clip(RoundedCornerShape(14.dp))
                                     .clickable(onClick = onOpenMultiStickerPrinter)
                                     .testTag("open_multi_sticker_printer_button")
@@ -292,7 +293,7 @@ fun CatalogScreen(
                                     onShowBarcode = { onShowBarcodeLabel(product) },
                                     onQuickRestock = { delta -> onQuickRestock(product, delta) },
                                     onEdit = { onEditProduct(product) },
-                                    onDelete = { onDeleteProduct(product) }
+                                    onDelete = { pendingDeleteProduct = product }
                                 )
                             }
                         }
@@ -311,6 +312,17 @@ fun CatalogScreen(
                 .align(Alignment.BottomEnd)
                 .padding(16.dp)
                 .testTag("add_catalog_product_fab")
+        )
+    }
+
+    pendingDeleteProduct?.let { target ->
+        com.example.ui.sheets.ConfirmDeleteProductDialog(
+            product = target,
+            onConfirm = {
+                pendingDeleteProduct = null
+                onDeleteProduct(target)
+            },
+            onDismiss = { pendingDeleteProduct = null }
         )
     }
 }
@@ -345,7 +357,7 @@ private fun CatalogFilterPill(
         shape = RoundedCornerShape(14.dp),
         color = bgColor,
         modifier = Modifier
-            .heightIn(min = 42.dp)
+            .heightIn(min = 48.dp)
             .clip(RoundedCornerShape(14.dp))
             .clickable(onClick = onClick)
     ) {

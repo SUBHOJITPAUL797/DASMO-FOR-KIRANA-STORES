@@ -167,7 +167,7 @@ fun AppContent() {
     if (activeUserId == null) {
         AuthScreen(
             onAuthSuccess = { currentUser = AuthManager.safeAuth()?.currentUser },
-            onContinueOfflineLocal = { localOfflineUserId = "local_shopkeeper" }
+            onContinueOfflineLocal = { localOfflineUserId = KiranaRepository.OFFLINE_LOCAL_USER_ID }
         )
     } else {
         key(activeUserId) {
@@ -206,7 +206,8 @@ private fun MainPosShell(
                         context = app.applicationContext
                     ),
                     currentUserId = currentUserId,
-                    initialDisplayName = displayName
+                    initialDisplayName = displayName,
+                    appContext = app.applicationContext
                 )
             }
         }
@@ -222,6 +223,7 @@ private fun MainPosShell(
     val parkedCarts by viewModel.parkedCarts.collectAsStateWithLifecycle()
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
     val lastCompletedBill by viewModel.lastCompletedBill.collectAsStateWithLifecycle()
+    val showOfflineMigrationPrompt by viewModel.showOfflineMigrationPrompt.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(viewModel) {
@@ -250,6 +252,7 @@ private fun MainPosShell(
     var showLogoStudioSheet by remember { mutableStateOf(false) }
     var logoRevision by remember { mutableStateOf(0) }
     var showUpdateCenterSheet by remember { mutableStateOf(false) }
+    var showKhataLedgerSheet by remember { mutableStateOf(false) }
 
     var autoCheckUpdates by remember {
         mutableStateOf(GitHubUpdateManager.isAutoCheckEnabled(context))
@@ -305,6 +308,9 @@ private fun MainPosShell(
     }
 
     LaunchedEffect(Unit) {
+        withContext(Dispatchers.IO) {
+            BarcodeAndReceiptUtils.pruneOldCachedShareFiles(context)
+        }
         if (autoCheckUpdates) {
             refreshUpdateCheck()
         }
@@ -322,7 +328,11 @@ private fun MainPosShell(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) {
-            viewModel.importBackupFromUri(context, uri)
+            viewModel.importBackupFromUri(
+                context = context,
+                sourceUri = uri,
+                onBackupRestored = { logoRevision++ }
+            )
         }
     }
 
@@ -508,14 +518,28 @@ private fun MainPosShell(
                                     multiStickerInitialProductId = null
                                     showMultiStickerSheet = true
                                 },
-                                onDeleteProduct = { viewModel.deleteProduct(it) },
+                                onDeleteProduct = { deletedProduct ->
+                                    viewModel.deleteProduct(deletedProduct) { target ->
+                                        scope.launch {
+                                            val result = snackbarHostState.showSnackbar(
+                                                message = "Deleted ${target.name}",
+                                                actionLabel = "Undo",
+                                                duration = androidx.compose.material3.SnackbarDuration.Long
+                                            )
+                                            if (result == androidx.compose.material3.SnackbarResult.ActionPerformed) {
+                                                viewModel.restoreDeletedProduct(target)
+                                            }
+                                        }
+                                    }
+                                },
                                 onLoadStarterCatalog = { viewModel.seedStarterCatalog() }
                             )
                         }
                         composable(Routes.ORDERS) {
                             BillsHistoryScreen(
                                 billsState = billsState,
-                                onSelectBill = { selectedReceiptBill = it }
+                                onSelectBill = { selectedReceiptBill = it },
+                                onOpenKhataLedger = { showKhataLedgerSheet = true }
                             )
                         }
                         composable(Routes.PROFIT) {
@@ -738,10 +762,32 @@ private fun MainPosShell(
                 viewModel.settleUdhaarBill(activeReceipt, method)
                 selectedReceiptBill = activeReceipt.copy(paymentMethod = method.name)
             },
+            onRefundBill = {
+                viewModel.refundBill(activeReceipt) {
+                    selectedReceiptBill = null
+                }
+            },
             onDismiss = {
                 viewModel.dismissCompletedBill()
                 selectedReceiptBill = null
             }
+        )
+    }
+
+    if (showKhataLedgerSheet) {
+        val khataList = remember(allBills) {
+            PosViewModel.groupPendingUdhaarByCustomer(allBills)
+        }
+        com.example.ui.sheets.CustomerKhataSheet(
+            khataList = khataList,
+            shopProfile = shopProfile,
+            onSettleAllCustomerBills = { entry, method ->
+                viewModel.settleCustomerUdhaar(entry.customerName, entry.pendingBills, method)
+            },
+            onSelectBill = { bill ->
+                selectedReceiptBill = bill
+            },
+            onDismiss = { showKhataLedgerSheet = false }
         )
     }
 
@@ -925,6 +971,19 @@ private fun MainPosShell(
                 }
             },
             onDismiss = { showUpdateCenterSheet = false }
+        )
+    }
+
+    if (showOfflineMigrationPrompt) {
+        com.example.ui.sheets.ConfirmOfflineMigrationDialog(
+            onMigrate = {
+                viewModel.migrateOfflineDataToCurrentAccount {
+                    logoRevision++
+                }
+            },
+            onKeepSeparate = {
+                viewModel.dismissOfflineMigrationPrompt()
+            }
         )
     }
 }

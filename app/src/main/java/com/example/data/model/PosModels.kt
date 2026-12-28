@@ -43,12 +43,22 @@ enum class AuditEventType(val label: String) {
     STICKERS_PRINTED("Stickers"),
     PROFILE_UPDATED("Settings"),
     SESSION_SYNC("Account Sync"),
-    UDHAAR_SETTLED("Khata Settled");
+    UDHAAR_SETTLED("Khata Settled"),
+    BILL_REFUNDED("Refund / Void"),
+    PRODUCT_RESTORED("Restored Item");
 
     companion object {
         fun fromRaw(raw: String?): AuditEventType =
             entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: SESSION_SYNC
     }
+}
+
+data class CustomerKhataSummary(
+    val customerName: String,
+    val totalDue: Double,
+    val pendingBills: List<Bill>
+) {
+    val billCount: Int get() = pendingBills.size
 }
 
 data class ParkedCartTicket(

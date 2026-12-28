@@ -32,10 +32,14 @@ import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
 import com.google.zxing.MultiFormatWriter
 import com.google.zxing.qrcode.QRCodeWriter
+import android.widget.Toast
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
 import java.text.NumberFormat
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
@@ -44,7 +48,6 @@ import kotlin.math.ceil
 object BarcodeAndReceiptUtils {
 
     private val inrLocale = Locale.forLanguageTag("en-IN")
-    private const val STICKERS_PER_PAGE = 8
 
     fun formatRupees(amount: Double): String {
         val formatter = NumberFormat.getNumberInstance(inrLocale).apply {
@@ -68,10 +71,13 @@ object BarcodeAndReceiptUtils {
         SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.getDefault()).format(date)
 
     fun buildUpiUri(upiId: String, shopName: String, amount: Double, billNumber: String): String {
-        val cleanVpa = upiId.trim().ifBlank { "merchant@upi" }
+        val rawVpa = upiId.trim()
+        val validVpa = if (rawVpa.contains("@") && !rawVpa.contains(" ")) rawVpa else "merchant@upi"
+        val cleanVpa = Uri.encode(validVpa)
         val cleanName = Uri.encode(shopName.trim().ifBlank { "KiranaFlow Store" })
-        val formattedAmt = String.format(Locale.US, "%.2f", amount.coerceAtLeast(0.0))
-        val note = Uri.encode("Bill $billNumber")
+        val safeAmt = if (amount.isFinite() && amount >= 0.0) amount else 0.0
+        val formattedAmt = String.format(Locale.US, "%.2f", safeAmt)
+        val note = Uri.encode("Bill ${billNumber.trim()}")
         return "upi://pay?pa=$cleanVpa&pn=$cleanName&am=$formattedAmt&cu=INR&tn=$note"
     }
 
@@ -218,6 +224,66 @@ object BarcodeAndReceiptUtils {
         return sb.toString()
     }
 
+    private fun findInstalledWhatsAppPackage(context: Context): String? {
+        val pm = context.packageManager
+        return listOf("com.whatsapp", "com.whatsapp.w4b").firstOrNull { pkg ->
+            try {
+                pm.getPackageInfo(pkg, 0)
+                true
+            } catch (_: Exception) {
+                false
+            }
+        }
+    }
+
+    fun sharePlainTextToWhatsApp(
+        context: Context,
+        text: String,
+        chooserTitle: String = "Send via WhatsApp"
+    ) {
+        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, text)
+        }
+        val waPkg = findInstalledWhatsAppPackage(context)
+        if (waPkg != null) {
+            sendIntent.setPackage(waPkg)
+            try {
+                context.startActivity(sendIntent)
+                return
+            } catch (_: Exception) {
+                sendIntent.setPackage(null)
+            }
+        }
+        try {
+            context.startActivity(Intent.createChooser(sendIntent, chooserTitle))
+        } catch (_: Exception) {
+            Toast.makeText(context, "No compatible sharing app found on this device.", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    suspend fun shareBillReceiptAsync(
+        context: Context,
+        bill: Bill,
+        shop: ShopProfile?,
+        preferWhatsApp: Boolean = true
+    ) {
+        val effectiveShop = resolveEffectiveShopProfile(context, shop, bill.userId)
+        val text = buildWhatsAppBillText(bill, effectiveShop, context)
+        val imageUri = withContext(Dispatchers.IO) {
+            val receiptBitmap = renderReceiptBitmap(context, bill, effectiveShop)
+            val uri = saveBitmapToCache(
+                context,
+                "receipts",
+                "bill_${bill.billNumber}_${System.currentTimeMillis()}.png",
+                receiptBitmap
+            )
+            receiptBitmap.recycle()
+            uri
+        }
+        launchReceiptShareIntent(context, effectiveShop, bill, text, imageUri, preferWhatsApp)
+    }
+
     fun shareBillReceipt(context: Context, bill: Bill, shop: ShopProfile?, preferWhatsApp: Boolean = true) {
         val effectiveShop = resolveEffectiveShopProfile(context, shop, bill.userId)
         val text = buildWhatsAppBillText(bill, effectiveShop, context)
@@ -228,7 +294,18 @@ object BarcodeAndReceiptUtils {
             "bill_${bill.billNumber}_${System.currentTimeMillis()}.png",
             receiptBitmap
         )
+        receiptBitmap.recycle()
+        launchReceiptShareIntent(context, effectiveShop, bill, text, imageUri, preferWhatsApp)
+    }
 
+    private fun launchReceiptShareIntent(
+        context: Context,
+        effectiveShop: ShopProfile,
+        bill: Bill,
+        text: String,
+        imageUri: Uri?,
+        preferWhatsApp: Boolean
+    ) {
         val baseIntent = Intent(Intent.ACTION_SEND).apply {
             putExtra(Intent.EXTRA_TEXT, text)
             putExtra(Intent.EXTRA_TITLE, "${effectiveShop.shopName} • Bill #${bill.billNumber}")
@@ -246,15 +323,7 @@ object BarcodeAndReceiptUtils {
         }
 
         if (preferWhatsApp) {
-            val pm = context.packageManager
-            val waPkg = listOf("com.whatsapp", "com.whatsapp.w4b").firstOrNull { pkg ->
-                try {
-                    pm.getPackageInfo(pkg, 0)
-                    true
-                } catch (_: Exception) {
-                    false
-                }
-            }
+            val waPkg = findInstalledWhatsAppPackage(context)
             if (waPkg != null) {
                 baseIntent.setPackage(waPkg)
                 try {
@@ -266,8 +335,12 @@ object BarcodeAndReceiptUtils {
             }
         }
 
-        val chooser = Intent.createChooser(baseIntent, "Share Bill Receipt (${effectiveShop.shopName})")
-        context.startActivity(chooser)
+        try {
+            val chooser = Intent.createChooser(baseIntent, "Share Bill Receipt (${effectiveShop.shopName})")
+            context.startActivity(chooser)
+        } catch (_: Exception) {
+            Toast.makeText(context, "Could not open share menu on this device.", Toast.LENGTH_SHORT).show()
+        }
     }
 
     fun shareBarcodeLabel(
@@ -596,12 +669,123 @@ object BarcodeAndReceiptUtils {
         }
     }
 
+    private fun wrapTextToWidth(text: String, paint: Paint, maxWidth: Float): List<String> {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) return listOf("")
+        if (maxWidth <= 20f || paint.measureText(trimmed) <= maxWidth) return listOf(trimmed)
+        val words = trimmed.split(Regex("\\s+"))
+        val lines = mutableListOf<String>()
+        var current = StringBuilder()
+        for (word in words) {
+            val candidate = if (current.isEmpty()) word else "$current $word"
+            if (paint.measureText(candidate) <= maxWidth) {
+                current = StringBuilder(candidate)
+            } else {
+                if (current.isNotEmpty()) {
+                    lines.add(current.toString())
+                    current = StringBuilder()
+                }
+                if (paint.measureText(word) <= maxWidth) {
+                    current.append(word)
+                } else {
+                    // Break overly long single token
+                    var chunk = StringBuilder()
+                    for (ch in word) {
+                        if (paint.measureText("$chunk$ch") <= maxWidth || chunk.isEmpty()) {
+                            chunk.append(ch)
+                        } else {
+                            lines.add(chunk.toString())
+                            chunk = StringBuilder().append(ch)
+                        }
+                    }
+                    current = chunk
+                }
+            }
+        }
+        if (current.isNotEmpty()) lines.add(current.toString())
+        return lines.ifEmpty { listOf(trimmed) }
+    }
+
+    private fun ellipsizeToWidth(text: String, paint: Paint, maxWidth: Float): String {
+        if (maxWidth <= 20f || paint.measureText(text) <= maxWidth) return text
+        val ellipsis = "…"
+        val ellWidth = paint.measureText(ellipsis)
+        var end = text.length
+        while (end > 1 && paint.measureText(text.substring(0, end)) + ellWidth > maxWidth) {
+            end--
+        }
+        return text.substring(0, end).trimEnd() + ellipsis
+    }
+
+    private data class ReceiptPageChunk(
+        val items: List<com.example.data.model.BillLineItem>,
+        val includeHeader: Boolean,
+        val includeFooter: Boolean
+    )
+
+    private fun paginateReceiptItems(
+        items: List<com.example.data.model.BillLineItem>,
+        pageHeight: Float,
+        headerHeight: Float,
+        footerHeight: Float,
+        rowHeight: Float,
+        topBottomMargin: Float
+    ): List<ReceiptPageChunk> {
+        val usableHeight = (pageHeight - topBottomMargin).coerceAtLeast(180f)
+        val chunks = mutableListOf<ReceiptPageChunk>()
+        var cursor = 0
+        var pageIndex = 0
+        while (cursor < items.size || pageIndex == 0) {
+            val isFirst = pageIndex == 0
+            val availForRows = (usableHeight - (if (isFirst) headerHeight else 52f)).coerceAtLeast(rowHeight)
+            val maxItemsHere = (availForRows / rowHeight).toInt().coerceAtLeast(1)
+            val remaining = items.size - cursor
+            val canFitFooter = remaining <= maxItemsHere &&
+                (remaining * rowHeight + footerHeight <= availForRows)
+
+            if (canFitFooter) {
+                chunks.add(
+                    ReceiptPageChunk(
+                        items = items.subList(cursor, items.size),
+                        includeHeader = isFirst,
+                        includeFooter = true
+                    )
+                )
+                cursor = items.size
+                break
+            } else if (remaining > 0) {
+                val takeCount = minOf(remaining, maxItemsHere).coerceAtLeast(1)
+                chunks.add(
+                    ReceiptPageChunk(
+                        items = items.subList(cursor, cursor + takeCount),
+                        includeHeader = isFirst,
+                        includeFooter = false
+                    )
+                )
+                cursor += takeCount
+                pageIndex++
+            } else {
+                // Only footer remains for a new final page
+                chunks.add(
+                    ReceiptPageChunk(
+                        items = emptyList(),
+                        includeHeader = false,
+                        includeFooter = true
+                    )
+                )
+                break
+            }
+        }
+        return chunks
+    }
+
     fun printThermalReceipt(context: Context, bill: Bill, shop: ShopProfile?) {
         val effectiveShop = resolveEffectiveShopProfile(context, shop, bill.userId)
         val printManager = context.getSystemService(Context.PRINT_SERVICE) as? PrintManager ?: return
         val jobName = "Bill_${bill.billNumber}"
         val adapter = object : PrintDocumentAdapter() {
             private var pdfDocument: PrintedPdfDocument? = null
+            private var pageChunks: List<ReceiptPageChunk> = emptyList()
 
             override fun onLayout(
                 oldAttributes: PrintAttributes?,
@@ -610,14 +794,28 @@ object BarcodeAndReceiptUtils {
                 callback: LayoutResultCallback,
                 extras: android.os.Bundle?
             ) {
-                pdfDocument = PrintedPdfDocument(context, newAttributes)
+                val doc = PrintedPdfDocument(context, newAttributes)
+                pdfDocument = doc
                 if (cancellationSignal?.isCanceled == true) {
                     callback.onLayoutCancelled()
                     return
                 }
+                val pageWidthPt = ((newAttributes.mediaSize?.widthMils ?: 8268) / 1000f) * 72f
+                val pageHeightPt = ((newAttributes.mediaSize?.heightMils ?: 11693) / 1000f) * 72f
+                val items = bill.parsedItems()
+                val headerEst = measureReceiptHeaderHeight(pageWidthPt, effectiveShop, scale = 1.0f)
+                val footerEst = measureReceiptFooterHeight(bill, effectiveShop, scale = 1.0f)
+                pageChunks = paginateReceiptItems(
+                    items = items,
+                    pageHeight = pageHeightPt,
+                    headerHeight = headerEst,
+                    footerHeight = footerEst,
+                    rowHeight = 32f,
+                    topBottomMargin = 48f
+                )
                 val info = PrintDocumentInfo.Builder("$jobName.pdf")
                     .setContentType(PrintDocumentInfo.CONTENT_TYPE_DOCUMENT)
-                    .setPageCount(1)
+                    .setPageCount(pageChunks.size.coerceAtLeast(1))
                     .build()
                 callback.onLayoutFinished(info, true)
             }
@@ -629,18 +827,28 @@ object BarcodeAndReceiptUtils {
                 callback: WriteResultCallback
             ) {
                 val doc = pdfDocument ?: return
-                val page = doc.startPage(0)
-                if (cancellationSignal?.isCanceled == true) {
-                    doc.close()
-                    pdfDocument = null
-                    callback.onWriteCancelled()
-                    return
-                }
-
-                drawReceiptToCanvas(context, page.canvas, page.info.pageWidth.toFloat(), bill, effectiveShop)
-                doc.finishPage(page)
-
                 try {
+                    pageChunks.forEachIndexed { idx, chunk ->
+                        if (cancellationSignal?.isCanceled == true) {
+                            callback.onWriteCancelled()
+                            return
+                        }
+                        val page = doc.startPage(idx)
+                        drawReceiptChunkToCanvas(
+                            context = context,
+                            canvas = page.canvas,
+                            pageWidth = page.info.pageWidth.toFloat(),
+                            bill = bill,
+                            shop = effectiveShop,
+                            itemsChunk = chunk.items,
+                            includeHeader = chunk.includeHeader,
+                            includeFooter = chunk.includeFooter,
+                            pageNumber = idx + 1,
+                            totalPages = pageChunks.size,
+                            scale = 1.0f
+                        )
+                        doc.finishPage(page)
+                    }
                     doc.writeTo(FileOutputStream(destination.fileDescriptor))
                     callback.onWriteFinished(arrayOf(PageRange.ALL_PAGES))
                 } catch (e: Exception) {
@@ -738,6 +946,41 @@ object BarcodeAndReceiptUtils {
         return bmp
     }
 
+    private fun measureReceiptHeaderHeight(pageWidth: Float, shop: ShopProfile, scale: Float): Float {
+        val margin = 24f * scale
+        val maxW = (pageWidth - margin * 2f).coerceAtLeast(100f)
+        val headerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            textSize = 18.5f * scale
+            typeface = Typeface.DEFAULT_BOLD
+        }
+        val shopName = shop.shopName.ifBlank { "My Kirana Store" }
+        val wrappedLines = wrapTextToWidth(shopName, headerPaint, maxW).size
+        var h = 22f * scale // top padding
+        h += 18f * scale // top accent bar
+        h += 68f * scale + 20f * scale // logo + gap
+        h += wrappedLines * (21f * scale) // wrapped shop name
+        if (shop.ownerName.isNotBlank() && !shop.ownerName.equals("Shopkeeper", ignoreCase = true)) {
+            h += 14f * scale
+        }
+        if (shop.phone.isNotBlank()) h += 14f * scale
+        h += 14f * scale * 2f // bill meta + customer line
+        h += 18f * scale // divider gap
+        return h
+    }
+
+    private fun measureReceiptFooterHeight(bill: Bill, shop: ShopProfile, scale: Float): Float {
+        var h = 18f * scale // divider gap
+        if (bill.discountAmount > 0.01) h += 32f * scale
+        h += 24f * scale // total line
+        if (shop.upiId.isNotBlank()) {
+            h += 78f * scale + 28f * scale
+        }
+        h += 18f * scale // thank you line
+        h += 48f * scale // company branding box
+        h += 24f * scale // generous bottom padding
+        return h
+    }
+
     fun renderReceiptBitmap(
         context: Context?,
         bill: Bill,
@@ -745,57 +988,51 @@ object BarcodeAndReceiptUtils {
     ): Bitmap {
         val effectiveShop = resolveEffectiveShopProfile(context, shop, bill.userId)
         val items = bill.parsedItems()
-        val showUpiQr = effectiveShop.upiId.isNotBlank()
         val width = 760
-        val baseHeight = 680 + (items.size * 72) + (if (showUpiQr) 220 else 0)
-        val bmp = Bitmap.createBitmap(width, baseHeight, Bitmap.Config.ARGB_8888)
+        val scale = 1.85f
+        val dynamicHeight = ceil(
+            measureReceiptHeaderHeight(width.toFloat(), effectiveShop, scale) +
+                (items.size * 34f * scale) +
+                measureReceiptFooterHeight(bill, effectiveShop, scale) +
+                (28f * scale)
+        ).toInt().coerceAtLeast(680)
+        val bmp = Bitmap.createBitmap(width, dynamicHeight, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
         canvas.drawColor(Color.WHITE)
-        drawReceiptToCanvas(context, canvas, width.toFloat(), bill, effectiveShop, scale = 1.85f)
+        drawReceiptChunkToCanvas(
+            context = context,
+            canvas = canvas,
+            pageWidth = width.toFloat(),
+            bill = bill,
+            shop = effectiveShop,
+            itemsChunk = items,
+            includeHeader = true,
+            includeFooter = true,
+            pageNumber = 1,
+            totalPages = 1,
+            scale = scale
+        )
         return bmp
     }
 
-    private fun drawReceiptToCanvas(
+    private fun drawReceiptChunkToCanvas(
         context: Context?,
         canvas: Canvas,
         pageWidth: Float,
         bill: Bill,
         shop: ShopProfile?,
+        itemsChunk: List<com.example.data.model.BillLineItem>,
+        includeHeader: Boolean,
+        includeFooter: Boolean,
+        pageNumber: Int,
+        totalPages: Int,
         scale: Float = 1.0f
     ) {
         val effectiveShop = resolveEffectiveShopProfile(context, shop, bill.userId)
         val margin = 24f * scale
+        val contentWidth = (pageWidth - margin * 2f).coerceAtLeast(100f)
         val cx = pageWidth / 2f
         var y = 22f * scale
-
-        // Top Saffron Accent Bar
-        val topBarPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.rgb(255, 82, 0)
-            style = Paint.Style.FILL
-        }
-        canvas.drawRoundRect(
-            RectF(margin, y, pageWidth - margin, y + 6f * scale),
-            3f * scale,
-            3f * scale,
-            topBarPaint
-        )
-        y += 18f * scale
-
-        // Render Custom Shop Logo or Default Dasmo KiranaFlow App Logo
-        val logoBitmap = if (context != null) {
-            runCatching {
-                ShopLogoGenerator.loadActiveShopOrAppLogoBitmap(context, effectiveShop)
-            }.getOrNull()
-        } else null
-
-        if (logoBitmap != null) {
-            val logoSize = 68f * scale
-            val logoRect = RectF(cx - logoSize / 2f, y, cx + logoSize / 2f, y + logoSize)
-            canvas.drawBitmap(logoBitmap, null, logoRect, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
-            y += logoSize + 20f * scale
-        } else {
-            y += 14f * scale
-        }
 
         val headerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.rgb(17, 24, 39)
@@ -846,127 +1083,200 @@ object BarcodeAndReceiptUtils {
         }
 
         val shopName = effectiveShop.shopName.ifBlank { "My Kirana Store" }
-        canvas.drawText(shopName, cx, y, headerPaint)
-        y += 16f * scale
 
-        if (effectiveShop.ownerName.isNotBlank() && !effectiveShop.ownerName.equals("Shopkeeper", ignoreCase = true)) {
-            canvas.drawText("Prop: ${effectiveShop.ownerName}", cx, y, centerSub)
+        if (includeHeader) {
+            // Top Saffron Accent Bar
+            val topBarPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.rgb(255, 82, 0)
+                style = Paint.Style.FILL
+            }
+            canvas.drawRoundRect(
+                RectF(margin, y, pageWidth - margin, y + 6f * scale),
+                3f * scale,
+                3f * scale,
+                topBarPaint
+            )
+            y += 18f * scale
+
+            // Render Custom Shop Logo or Default Dasmo KiranaFlow App Logo
+            val logoBitmap = if (context != null) {
+                runCatching {
+                    ShopLogoGenerator.loadActiveShopOrAppLogoBitmap(context, effectiveShop)
+                }.getOrNull()
+            } else null
+
+            if (logoBitmap != null) {
+                val logoSize = 68f * scale
+                val logoRect = RectF(cx - logoSize / 2f, y, cx + logoSize / 2f, y + logoSize)
+                canvas.drawBitmap(logoBitmap, null, logoRect, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
+                y += logoSize + 20f * scale
+            } else {
+                y += 14f * scale
+            }
+
+            // Wrapped shop name so long names never overflow edges
+            wrapTextToWidth(shopName, headerPaint, contentWidth).forEach { line ->
+                canvas.drawText(line, cx, y, headerPaint)
+                y += 20.5f * scale
+            }
+
+            if (effectiveShop.ownerName.isNotBlank() && !effectiveShop.ownerName.equals("Shopkeeper", ignoreCase = true)) {
+                canvas.drawText(ellipsizeToWidth("Prop: ${effectiveShop.ownerName}", centerSub, contentWidth), cx, y, centerSub)
+                y += 14f * scale
+            }
+
+            if (effectiveShop.phone.isNotBlank()) {
+                canvas.drawText("Ph: ${effectiveShop.phone}", cx, y, centerSub)
+                y += 14f * scale
+            }
+
+            canvas.drawText(
+                "Bill #${bill.billNumber} • ${formatDateTime(bill.createdAt?.toDate() ?: Date())}",
+                cx,
+                y,
+                centerSub
+            )
             y += 14f * scale
-        }
-
-        if (effectiveShop.phone.isNotBlank()) {
-            canvas.drawText("Ph: ${effectiveShop.phone}", cx, y, centerSub)
+            val custLine = "Customer: ${bill.customerName.ifBlank { "Walk-in Customer" }} (${bill.parsedPaymentMethod.label})"
+            canvas.drawText(ellipsizeToWidth(custLine, centerSub, contentWidth), cx, y, centerSub)
             y += 14f * scale
-        }
 
-        canvas.drawText(
-            "Bill #${bill.billNumber} • ${formatDateTime(bill.createdAt?.toDate() ?: Date())}",
-            cx,
-            y,
-            centerSub
-        )
-        y += 14f * scale
-        canvas.drawText(
-            "Customer: ${bill.customerName.ifBlank { "Walk-in Customer" }} (${bill.parsedPaymentMethod.label})",
-            cx,
-            y,
-            centerSub
-        )
-        y += 14f * scale
-
-        canvas.drawLine(margin, y, pageWidth - margin, y, dividerPaint)
-        y += 18f * scale
-
-        bill.parsedItems().forEach { item ->
-            canvas.drawText(item.name.take(28), margin, y, bodyPaint)
-            canvas.drawText(formatRupees(item.discountedLineTotal), pageWidth - margin, y, rightPaint)
-            y += 13.5f * scale
-            canvas.drawText("  ${item.quantityLabel}", margin, y, subLeftPaint)
+            canvas.drawLine(margin, y, pageWidth - margin, y, dividerPaint)
+            y += 18f * scale
+        } else {
+            // Continuation header for multi-page printouts
+            canvas.drawText(
+                ellipsizeToWidth("$shopName • Bill #${bill.billNumber} (Page $pageNumber/$totalPages)", centerSub, contentWidth),
+                cx,
+                y,
+                centerSub
+            )
+            y += 14f * scale
+            canvas.drawLine(margin, y, pageWidth - margin, y, dividerPaint)
             y += 18f * scale
         }
 
-        canvas.drawLine(margin, y, pageWidth - margin, y, dividerPaint)
-        y += 18f * scale
-
-        if (bill.discountAmount > 0.01) {
-            canvas.drawText("Subtotal", margin, y, subLeftPaint)
-            canvas.drawText(formatRupees(bill.subtotal), pageWidth - margin, y, rightPaint)
-            y += 15f * scale
-            canvas.drawText("Negotiated Discount", margin, y, subLeftPaint)
-            canvas.drawText("-${formatRupees(bill.discountAmount)}", pageWidth - margin, y, rightPaint)
-            y += 17f * scale
+        itemsChunk.forEach { item ->
+            val priceText = formatRupees(item.discountedLineTotal)
+            val priceWidth = rightPaint.measureText(priceText)
+            val maxNameWidth = (contentWidth - priceWidth - 14f * scale).coerceAtLeast(60f)
+            val safeName = ellipsizeToWidth(item.name, bodyPaint, maxNameWidth)
+            canvas.drawText(safeName, margin, y, bodyPaint)
+            canvas.drawText(priceText, pageWidth - margin, y, rightPaint)
+            y += 13.5f * scale
+            canvas.drawText("  ${item.quantityLabel}", margin, y, subLeftPaint)
+            y += 18.5f * scale
         }
 
-        val totalLabel = if (bill.parsedPaymentMethod == PaymentMethod.UDHAAR) {
-            "TOTAL DUE (UDHAAR)"
-        } else {
-            "TOTAL PAID (${bill.parsedPaymentMethod.label.uppercase(Locale.ROOT)})"
-        }
-        canvas.drawText(totalLabel, margin, y, boldLeft)
-        canvas.drawText(formatRupees(bill.finalTotal), pageWidth - margin, y, boldRight)
-        y += 22f * scale
+        if (includeFooter) {
+            canvas.drawLine(margin, y, pageWidth - margin, y, dividerPaint)
+            y += 18f * scale
 
-        // Optional UPI QR on Receipt if Shop UPI ID is set
-        if (effectiveShop.upiId.isNotBlank()) {
-            val upiUri = buildUpiUri(
-                upiId = effectiveShop.upiId,
-                shopName = shopName,
-                amount = bill.finalTotal,
-                billNumber = bill.billNumber
-            )
-            val qrBmp = generateQrBitmap(upiUri, (86 * scale).toInt().coerceAtLeast(140))
-            if (qrBmp != null) {
-                val qrSize = 78f * scale
-                val qrRect = RectF(cx - qrSize / 2f, y, cx + qrSize / 2f, y + qrSize)
-                canvas.drawBitmap(qrBmp, null, qrRect, null)
-                y += qrSize + 12f * scale
+            if (bill.discountAmount > 0.01) {
+                canvas.drawText("Subtotal", margin, y, subLeftPaint)
+                canvas.drawText(formatRupees(bill.subtotal), pageWidth - margin, y, rightPaint)
+                y += 15f * scale
+                canvas.drawText("Negotiated Discount", margin, y, subLeftPaint)
+                canvas.drawText("-${formatRupees(bill.discountAmount)}", pageWidth - margin, y, rightPaint)
+                y += 17f * scale
             }
-            canvas.drawText("UPI ID: ${effectiveShop.upiId}", cx, y, centerSub)
+
+            val totalLabel = if (bill.parsedPaymentMethod == PaymentMethod.UDHAAR) {
+                "TOTAL DUE (UDHAAR)"
+            } else {
+                "TOTAL PAID (${bill.parsedPaymentMethod.label.uppercase(Locale.ROOT)})"
+            }
+            val finalStr = formatRupees(bill.finalTotal)
+            val safeTotalLabel = ellipsizeToWidth(
+                totalLabel,
+                boldLeft,
+                (contentWidth - boldRight.measureText(finalStr) - 12f * scale).coerceAtLeast(80f)
+            )
+            canvas.drawText(safeTotalLabel, margin, y, boldLeft)
+            canvas.drawText(finalStr, pageWidth - margin, y, boldRight)
+            y += 22f * scale
+
+            // Optional UPI QR on Receipt if Shop UPI ID is set
+            if (effectiveShop.upiId.isNotBlank()) {
+                val upiUri = buildUpiUri(
+                    upiId = effectiveShop.upiId,
+                    shopName = shopName,
+                    amount = bill.finalTotal,
+                    billNumber = bill.billNumber
+                )
+                val qrBmp = generateQrBitmap(upiUri, (86 * scale).toInt().coerceAtLeast(140))
+                if (qrBmp != null) {
+                    val qrSize = 78f * scale
+                    val qrRect = RectF(cx - qrSize / 2f, y, cx + qrSize / 2f, y + qrSize)
+                    canvas.drawBitmap(qrBmp, null, qrRect, null)
+                    qrBmp.recycle()
+                    y += qrSize + 12f * scale
+                }
+                canvas.drawText(ellipsizeToWidth("UPI ID: ${effectiveShop.upiId}", centerSub, contentWidth), cx, y, centerSub)
+                y += 16f * scale
+            }
+
+            canvas.drawText(ellipsizeToWidth("Thank you for shopping at $shopName!", centerSub, contentWidth), cx, y, centerSub)
             y += 16f * scale
-        }
 
-        canvas.drawText("Thank you for shopping at $shopName!", cx, y, centerSub)
-        y += 16f * scale
+            // Official Company Branding Banner ("Bill Generated with Dasmo KiranaFlow App")
+            val brandBoxTop = y
+            val brandBoxBottom = y + 40f * scale
+            val brandBoxPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.rgb(255, 245, 237)
+                style = Paint.Style.FILL
+            }
+            val brandBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.rgb(255, 82, 0)
+                style = Paint.Style.STROKE
+                strokeWidth = 1.2f * scale
+            }
+            val brandRect = RectF(margin, brandBoxTop, pageWidth - margin, brandBoxBottom)
+            canvas.drawRoundRect(brandRect, 10f * scale, 10f * scale, brandBoxPaint)
+            canvas.drawRoundRect(brandRect, 10f * scale, 10f * scale, brandBorderPaint)
 
-        // Official Company Branding Banner ("Bill Generated with Dasmo KiranaFlow App")
-        val brandBoxTop = y
-        val brandBoxBottom = y + 40f * scale
-        val brandBoxPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.rgb(255, 245, 237)
-            style = Paint.Style.FILL
+            val brandTitlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.rgb(228, 70, 0)
+                textSize = 10.5f * scale
+                typeface = Typeface.DEFAULT_BOLD
+                textAlign = Paint.Align.CENTER
+            }
+            val brandSubPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.rgb(75, 85, 99)
+                textSize = 8.8f * scale
+                textAlign = Paint.Align.CENTER
+            }
+            canvas.drawText(
+                ellipsizeToWidth("★ BILL GENERATED WITH DASMO KIRANAFLOW APP ★", brandTitlePaint, contentWidth - 12f * scale),
+                cx,
+                brandBoxTop + 16f * scale,
+                brandTitlePaint
+            )
+            canvas.drawText(
+                ellipsizeToWidth("Smart Kirana POS • Instant Barcode Stickers & UPI Billing", brandSubPaint, contentWidth - 12f * scale),
+                cx,
+                brandBoxTop + 31f * scale,
+                brandSubPaint
+            )
+        } else if (totalPages > 1) {
+            canvas.drawText("Continued on page ${pageNumber + 1} of $totalPages…", cx, y + 6f * scale, centerSub)
         }
-        val brandBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.rgb(255, 82, 0)
-            style = Paint.Style.STROKE
-            strokeWidth = 1.2f * scale
-        }
-        val brandRect = RectF(margin, brandBoxTop, pageWidth - margin, brandBoxBottom)
-        canvas.drawRoundRect(brandRect, 10f * scale, 10f * scale, brandBoxPaint)
-        canvas.drawRoundRect(brandRect, 10f * scale, 10f * scale, brandBorderPaint)
+    }
 
-        val brandTitlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.rgb(228, 70, 0)
-            textSize = 10.5f * scale
-            typeface = Typeface.DEFAULT_BOLD
-            textAlign = Paint.Align.CENTER
+    fun pruneOldCachedShareFiles(context: Context, maxAgeMillis: Long = 24L * 60L * 60L * 1000L) {
+        val cutoff = System.currentTimeMillis() - maxAgeMillis
+        runCatching {
+            listOf("receipts", "labels").forEach { folder ->
+                val dir = File(context.cacheDir, folder)
+                if (dir.isDirectory) {
+                    dir.listFiles()?.forEach { file ->
+                        if (file.isFile && file.lastModified() < cutoff) {
+                            file.delete()
+                        }
+                    }
+                }
+            }
         }
-        val brandSubPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.rgb(75, 85, 99)
-            textSize = 8.8f * scale
-            textAlign = Paint.Align.CENTER
-        }
-        canvas.drawText(
-            "★ BILL GENERATED WITH DASMO KIRANAFLOW APP ★",
-            cx,
-            brandBoxTop + 16f * scale,
-            brandTitlePaint
-        )
-        canvas.drawText(
-            "Smart Kirana POS • Instant Barcode Stickers & UPI Billing",
-            cx,
-            brandBoxTop + 31f * scale,
-            brandSubPaint
-        )
     }
 
     fun clearCachedShareFiles(context: Context) {
@@ -983,27 +1293,46 @@ object BarcodeAndReceiptUtils {
     ) {
         val effectiveShop = resolveEffectiveShopProfile(context, shop)
         val shopName = effectiveShop.shopName.ifBlank { "My Kirana Store" }
-        val totalSales = bills.sumOf { it.finalTotal }
-        val totalProfit = bills.sumOf { it.netProfit }
-        val totalDiscounts = bills.sumOf { it.discountAmount }
-        val upiTotal = bills.filter { it.parsedPaymentMethod == PaymentMethod.UPI }.sumOf { it.finalTotal }
-        val cashTotal = bills.filter { it.parsedPaymentMethod == PaymentMethod.CASH }.sumOf { it.finalTotal }
-        val udhaarTotal = bills.filter { it.parsedPaymentMethod == PaymentMethod.UDHAAR }.sumOf { it.finalTotal }
+        val now = Date()
+        val todayCal = Calendar.getInstance().apply { time = now }
+        val todayBills = bills.filter { bill ->
+            val d = bill.createdAt?.toDate() ?: return@filter false
+            val cal = Calendar.getInstance().apply { time = d }
+            cal.get(Calendar.YEAR) == todayCal.get(Calendar.YEAR) &&
+                cal.get(Calendar.DAY_OF_YEAR) == todayCal.get(Calendar.DAY_OF_YEAR)
+        }
+        val todaySales = todayBills.sumOf { it.finalTotal }
+        val todayProfit = todayBills.sumOf { it.netProfit }
+        val todayDiscounts = todayBills.sumOf { it.discountAmount }
+        val upiTotal = todayBills.filter { it.parsedPaymentMethod == PaymentMethod.UPI }.sumOf { it.finalTotal }
+        val cashTotal = todayBills.filter { it.parsedPaymentMethod == PaymentMethod.CASH }.sumOf { it.finalTotal }
+        val udhaarTotal = todayBills.filter { it.parsedPaymentMethod == PaymentMethod.UDHAAR }.sumOf { it.finalTotal }
+        val allTimeUdhaar = bills.filter { it.parsedPaymentMethod == PaymentMethod.UDHAAR }.sumOf { it.finalTotal }
+        val allTimeSales = bills.sumOf { it.finalTotal }
         val lowStock = products.filter { it.isLowStock }
+        val dateLabel = SimpleDateFormat("dd MMM yyyy", Locale.getDefault()).format(now)
 
         val report = buildString {
-            appendLine("🏪 *$shopName — Audit & Profit Summary*")
-            appendLine("Generated: ${formatDateTime(Date())}")
+            appendLine("🏪 *$shopName — Day-End Profit & Audit Summary*")
+            appendLine("Date: $dateLabel • Generated: ${formatDateTime(now)}")
             appendLine("--------------------------------")
-            appendLine("Total Bills: ${bills.size}")
-            appendLine("Total Sales: ${formatRupees(totalSales)}")
+            appendLine("*TODAY'S SUMMARY ($dateLabel)*")
+            appendLine("Bills Today: ${todayBills.size}")
+            appendLine("Sales Today: ${formatRupees(todaySales)}")
             appendLine("UPI Collected: ${formatRupees(upiTotal)}")
             appendLine("Cash Collected: ${formatRupees(cashTotal)}")
             if (udhaarTotal > 0.01) {
-                appendLine("Udhaar Pending: ${formatRupees(udhaarTotal)}")
+                appendLine("New Udhaar Today: ${formatRupees(udhaarTotal)}")
             }
-            appendLine("Negotiated Discounts: ${formatRupees(totalDiscounts)}")
-            appendLine("*Net Profit: ${formatRupees(totalProfit)}*")
+            appendLine("Discounts Today: ${formatRupees(todayDiscounts)}")
+            appendLine("*Net Profit Today: ${formatRupees(todayProfit)}*")
+            if (bills.size > todayBills.size || allTimeUdhaar > udhaarTotal + 0.01) {
+                appendLine("--------------------------------")
+                appendLine("All-Time Sales (${bills.size} bills): ${formatRupees(allTimeSales)}")
+                if (allTimeUdhaar > 0.01) {
+                    appendLine("Total Pending Khata: ${formatRupees(allTimeUdhaar)}")
+                }
+            }
             if (lowStock.isNotEmpty()) {
                 appendLine("--------------------------------")
                 appendLine("Low Stock Alerts (${lowStock.size}):")
@@ -1018,10 +1347,14 @@ object BarcodeAndReceiptUtils {
 
         val intent = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
-            putExtra(Intent.EXTRA_SUBJECT, "$shopName Audit Report")
+            putExtra(Intent.EXTRA_SUBJECT, "$shopName Day-End Report ($dateLabel)")
             putExtra(Intent.EXTRA_TEXT, report)
         }
-        context.startActivity(Intent.createChooser(intent, "Share Audit Summary"))
+        try {
+            context.startActivity(Intent.createChooser(intent, "Share Day-End Summary"))
+        } catch (_: Exception) {
+            Toast.makeText(context, "No compatible sharing app found on this device.", Toast.LENGTH_SHORT).show()
+        }
     }
 
     private fun saveBitmapToCache(context: Context, folder: String, fileName: String, bitmap: Bitmap): Uri? = try {

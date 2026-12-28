@@ -111,17 +111,30 @@ fun QuickAddAndBillBarcodeSheet(
 
     val sellingPrice = sellingPriceText.toDoubleOrNull() ?: -1.0
     val parsedOptionalCost = costPriceText.trim().takeIf { it.isNotEmpty() }?.toDoubleOrNull()
+    val costTextInvalid = costPriceText.trim().isNotEmpty() && (parsedOptionalCost == null || parsedOptionalCost < 0.0 || !parsedOptionalCost.isFinite())
+    val sellingAtLoss = sellingPrice > 0.0 && parsedOptionalCost != null && parsedOptionalCost > sellingPrice
     val autoEstimatedCost = if (sellingPrice > 0.0) {
         PosViewModel.resolveQuickAddCostPrice(sellingPrice, null)
     } else 0.0
-    val stockQty = stockQtyText.toDoubleOrNull()?.coerceAtLeast(1.0) ?: 20.0
+    val parsedStockQty = stockQtyText.trim().toDoubleOrNull()
+    val stockInvalid = parsedStockQty == null || !parsedStockQty.isFinite() || parsedStockQty < 0.0
+    val stockQty = parsedStockQty?.takeIf { it.isFinite() && it >= 0.0 } ?: 0.0
+    val parsedLooseKg = looseCustomKgText.trim().toDoubleOrNull()
+    val looseWeightInvalid = unitType == ProductUnitType.LOOSE &&
+        (parsedLooseKg == null || !parsedLooseKg.isFinite() || parsedLooseKg <= 0.0)
     val sellQtyForBill = if (unitType == ProductUnitType.PACK) {
         packSellQty.toDouble()
     } else {
-        (looseCustomKgText.toDoubleOrNull() ?: looseSellKg).coerceAtLeast(0.05)
+        parsedLooseKg?.takeIf { it.isFinite() && it > 0.0 } ?: 0.0
     }
-    val lineTotal = if (sellingPrice > 0.0) sellingPrice * sellQtyForBill else 0.0
-    val isValid = name.trim().isNotEmpty() && sellingPrice > 0.0 && sellQtyForBill > 0.0
+    val lineTotal = if (sellingPrice > 0.0 && sellQtyForBill > 0.0) sellingPrice * sellQtyForBill else 0.0
+    val isValid = name.trim().isNotEmpty() &&
+        sellingPrice > 0.0 &&
+        sellingPrice.isFinite() &&
+        !costTextInvalid &&
+        !stockInvalid &&
+        !looseWeightInvalid &&
+        sellQtyForBill > 0.0
 
     val quickCategories = listOf(
         "Essentials",
@@ -282,8 +295,8 @@ fun QuickAddAndBillBarcodeSheet(
                         Text(if (unitType == ProductUnitType.LOOSE) "Sell ₹ / kg *" else "Sell Price ₹ *")
                     },
                     placeholder = { Text("e.g. 20") },
-                    isError = attemptedSubmit && sellingPrice <= 0.0,
-                    supportingText = if (attemptedSubmit && sellingPrice <= 0.0) {
+                    isError = attemptedSubmit && (!sellingPrice.isFinite() || sellingPrice <= 0.0),
+                    supportingText = if (attemptedSubmit && (!sellingPrice.isFinite() || sellingPrice <= 0.0)) {
                         { Text("Enter valid price") }
                     } else null,
                     singleLine = true,
@@ -305,6 +318,12 @@ fun QuickAddAndBillBarcodeSheet(
                             } else "Auto 15%"
                         )
                     },
+                    isError = costTextInvalid,
+                    supportingText = when {
+                        costTextInvalid -> { { Text("Enter valid cost") } }
+                        sellingAtLoss -> { { Text("Higher than sell price", color = MaterialTheme.colorScheme.error) } }
+                        else -> null
+                    },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     shape = RoundedCornerShape(14.dp),
@@ -312,6 +331,21 @@ fun QuickAddAndBillBarcodeSheet(
                         .weight(1f)
                         .testTag("quick_add_cost_price_input")
                 )
+            }
+            if (sellingAtLoss) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "Warning: Cost price (${BarcodeAndReceiptUtils.formatRupees(parsedOptionalCost ?: 0.0)}) is higher than selling price (${BarcodeAndReceiptUtils.formatRupees(sellingPrice)}). This item will bill at a loss.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                    )
+                }
             }
 
             // Quantity / Weight for THIS current bill + Initial Stock
@@ -352,7 +386,7 @@ fun QuickAddAndBillBarcodeSheet(
                                     shape = RoundedCornerShape(10.dp),
                                     color = MaterialTheme.colorScheme.surface,
                                     modifier = Modifier
-                                        .size(42.dp)
+                                        .size(48.dp)
                                         .clip(RoundedCornerShape(10.dp))
                                         .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(10.dp))
                                         .clickable { if (packSellQty > 1) packSellQty-- }
@@ -372,7 +406,7 @@ fun QuickAddAndBillBarcodeSheet(
                                     shape = RoundedCornerShape(10.dp),
                                     color = SaffronOrange,
                                     modifier = Modifier
-                                        .size(42.dp)
+                                        .size(48.dp)
                                         .clip(RoundedCornerShape(10.dp))
                                         .clickable { packSellQty++ }
                                         .testTag("quick_add_qty_plus")
@@ -431,6 +465,10 @@ fun QuickAddAndBillBarcodeSheet(
                                 value = looseCustomKgText,
                                 onValueChange = { looseCustomKgText = it },
                                 label = { Text("kg") },
+                                isError = attemptedSubmit && looseWeightInvalid,
+                                supportingText = if (attemptedSubmit && looseWeightInvalid) {
+                                    { Text("> 0") }
+                                } else null,
                                 singleLine = true,
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                 shape = RoundedCornerShape(12.dp),
@@ -449,6 +487,10 @@ fun QuickAddAndBillBarcodeSheet(
                             value = stockQtyText,
                             onValueChange = { stockQtyText = it },
                             label = { Text("Opening Stock") },
+                            isError = attemptedSubmit && stockInvalid,
+                            supportingText = if (attemptedSubmit && stockInvalid) {
+                                { Text("Enter ≥ 0") }
+                            } else null,
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                             shape = RoundedCornerShape(12.dp),

@@ -689,16 +689,19 @@ fun ProductEditorSheet(
                         shape = RoundedCornerShape(12.dp),
                         color = if (isCatSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
                         modifier = Modifier
+                            .heightIn(min = 48.dp)
                             .clip(RoundedCornerShape(12.dp))
                             .clickable { category = catOption }
                     ) {
-                        Text(
-                            text = catOption,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = if (isCatSelected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
-                            fontWeight = if (isCatSelected) FontWeight.Bold else FontWeight.Medium,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
-                        )
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(
+                                text = catOption,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (isCatSelected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontWeight = if (isCatSelected) FontWeight.Bold else FontWeight.Medium,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -1000,7 +1003,7 @@ fun BarcodeLabelSheet(
                     ) {
                         IconButton(
                             onClick = { copies = (copies - 1).coerceAtLeast(1) },
-                            modifier = Modifier.size(44.dp)
+                            modifier = Modifier.size(48.dp)
                         ) {
                             Icon(Icons.Rounded.Remove, contentDescription = "Fewer copies")
                         }
@@ -1012,7 +1015,7 @@ fun BarcodeLabelSheet(
                         )
                         IconButton(
                             onClick = { copies = (copies + 1).coerceAtMost(48) },
-                            modifier = Modifier.size(44.dp)
+                            modifier = Modifier.size(48.dp)
                         ) {
                             Icon(Icons.Rounded.Add, contentDescription = "More copies")
                         }

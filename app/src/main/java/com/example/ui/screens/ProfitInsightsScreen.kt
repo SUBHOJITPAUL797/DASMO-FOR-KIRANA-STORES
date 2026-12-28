@@ -38,7 +38,14 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -86,6 +93,17 @@ fun ProfitInsightsScreen(
     onOpenSettings: () -> Unit
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var resumeTick by remember { mutableIntStateOf(0) }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                resumeTick++
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     val products = (productsState as? UiState.Success)?.data.orEmpty()
     val lowStockItems = remember(products) { products.filter { it.isLowStock } }
 
@@ -168,22 +186,39 @@ fun ProfitInsightsScreen(
             }
             is UiState.Success -> {
                 val bills = billsState.data
-                val todayCal = remember { Calendar.getInstance() }
-                val todayBills = remember(bills) {
+                val todayCal = remember(resumeTick, bills.size) { Calendar.getInstance() }
+                val todayDayKey = todayCal.get(Calendar.YEAR) * 1000 + todayCal.get(Calendar.DAY_OF_YEAR)
+                val todayBills = remember(bills, todayDayKey) {
                     bills.filter { bill ->
-                        val d = bill.createdAt?.toDate() ?: Date()
+                        val d = bill.createdAt?.toDate() ?: return@filter false
                         val cal = Calendar.getInstance().apply { time = d }
                         cal.get(Calendar.YEAR) == todayCal.get(Calendar.YEAR) &&
                             cal.get(Calendar.DAY_OF_YEAR) == todayCal.get(Calendar.DAY_OF_YEAR)
                     }
                 }
 
-                val todayRevenue = todayBills.sumOf { it.finalTotal }
-                val todayProfit = todayBills.sumOf { it.netProfit }
-                val todayDiscounts = todayBills.sumOf { it.discountAmount }
+                val todayRevenue = remember(todayBills) { todayBills.sumOf { it.finalTotal } }
+                val todayProfit = remember(todayBills) { todayBills.sumOf { it.netProfit } }
+                val todayDiscounts = remember(todayBills) { todayBills.sumOf { it.discountAmount } }
                 val todayMarginPct = if (todayRevenue > 0.0) (todayProfit / todayRevenue) * 100.0 else 0.0
 
-                val sevenDaySeries = remember(bills) { buildLast7DaysSeries(bills) }
+                val sevenDaySeries = remember(bills, todayDayKey) { buildLast7DaysSeries(bills) }
+                val topProducts = remember(bills) {
+                    val profitMap = mutableMapOf<String, Pair<String, Double>>()
+                    val revenueMap = mutableMapOf<String, Double>()
+                    bills.forEach { bill ->
+                        bill.parsedItems().forEach { line ->
+                            val key = line.name
+                            val prevProfit = profitMap[key]?.second ?: 0.0
+                            profitMap[key] = key to (prevProfit + line.lineProfit)
+                            revenueMap[key] = (revenueMap[key] ?: 0.0) + line.discountedLineTotal
+                        }
+                    }
+                    profitMap.values
+                        .sortedByDescending { it.second }
+                        .take(4)
+                        .map { (name, prof) -> Triple(name, prof, revenueMap[name] ?: 0.0) }
+                }
 
                 LazyColumn(
                     contentPadding = PaddingValues(16.dp),
@@ -466,18 +501,21 @@ fun ProfitInsightsScreen(
                                                 shape = RoundedCornerShape(10.dp),
                                                 color = MaterialTheme.colorScheme.secondary,
                                                 modifier = Modifier
+                                                    .heightIn(min = 48.dp)
                                                     .clip(RoundedCornerShape(10.dp))
                                                     .clickable { onQuickRestock(lowProd, 10.0) }
                                             ) {
-                                                Text(
-                                                    text = if (isLoose) "+10 kg" else "+10 pcs",
-                                                    style = MaterialTheme.typography.labelMedium,
-                                                    color = Color.White,
-                                                    fontWeight = FontWeight.Bold,
-                                                    maxLines = 1,
-                                                    softWrap = false,
-                                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
-                                                )
+                                                Box(contentAlignment = Alignment.Center) {
+                                                    Text(
+                                                        text = if (isLoose) "+10 kg" else "+10 pcs",
+                                                        style = MaterialTheme.typography.labelMedium,
+                                                        color = Color.White,
+                                                        fontWeight = FontWeight.Bold,
+                                                        maxLines = 1,
+                                                        softWrap = false,
+                                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                                                    )
+                                                }
                                             }
                                         }
                                     }
@@ -487,23 +525,6 @@ fun ProfitInsightsScreen(
                     }
 
                     // Top Best-Sellers & Profit Leaderboard Card
-                    val topProducts = run {
-                        val profitMap = mutableMapOf<String, Pair<String, Double>>()
-                        val revenueMap = mutableMapOf<String, Double>()
-                        bills.forEach { bill ->
-                            bill.parsedItems().forEach { line ->
-                                val key = line.name
-                                val prevProfit = profitMap[key]?.second ?: 0.0
-                                profitMap[key] = key to (prevProfit + line.lineProfit)
-                                revenueMap[key] = (revenueMap[key] ?: 0.0) + line.discountedLineTotal
-                            }
-                        }
-                        profitMap.values
-                            .sortedByDescending { it.second }
-                            .take(4)
-                            .map { (name, prof) -> Triple(name, prof, revenueMap[name] ?: 0.0) }
-                    }
-
                     if (topProducts.isNotEmpty()) {
                         item {
                             Surface(

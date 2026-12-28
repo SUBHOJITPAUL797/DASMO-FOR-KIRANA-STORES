@@ -40,6 +40,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -295,7 +296,7 @@ fun BarcodeScannerSheet(
                             IconButton(
                                 onClick = { beepEnabled = !beepEnabled },
                                 modifier = Modifier
-                                    .size(44.dp)
+                                    .size(48.dp)
                                     .testTag("scanner_beep_toggle")
                             ) {
                                 Icon(
@@ -308,7 +309,7 @@ fun BarcodeScannerSheet(
                             IconButton(
                                 onClick = { torchEnabled = !torchEnabled },
                                 modifier = Modifier
-                                    .size(44.dp)
+                                    .size(48.dp)
                                     .testTag("scanner_torch_toggle")
                             ) {
                                 Icon(
@@ -321,7 +322,7 @@ fun BarcodeScannerSheet(
                             IconButton(
                                 onClick = onDismiss,
                                 modifier = Modifier
-                                    .size(44.dp)
+                                    .size(48.dp)
                                     .testTag("scanner_close_button")
                             ) {
                                 Icon(
@@ -864,7 +865,7 @@ private fun ScannerLiveBillItemRow(
                         shape = RoundedCornerShape(10.dp),
                         color = MaterialTheme.colorScheme.surfaceVariant,
                         modifier = Modifier
-                            .size(36.dp)
+                            .size(48.dp)
                             .clip(RoundedCornerShape(10.dp))
                             .clickable(onClick = onDecrementPack)
                     ) {
@@ -880,13 +881,13 @@ private fun ScannerLiveBillItemRow(
                         text = "${item.quantityUnits.toInt().coerceAtLeast(1)}",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.ExtraBold,
-                        modifier = Modifier.padding(horizontal = 6.dp)
+                        modifier = Modifier.padding(horizontal = 4.dp)
                     )
                     Surface(
                         shape = RoundedCornerShape(10.dp),
                         color = SaffronOrange,
                         modifier = Modifier
-                            .size(36.dp)
+                            .size(48.dp)
                             .clip(RoundedCornerShape(10.dp))
                             .clickable(onClick = onIncrementPack)
                     ) {
@@ -909,11 +910,12 @@ private fun ScannerLiveBillItemRow(
                         shape = RoundedCornerShape(10.dp),
                         color = SaffronContainer,
                         modifier = Modifier
+                            .heightIn(min = 48.dp)
                             .clip(RoundedCornerShape(10.dp))
                             .clickable(onClick = onEditLooseWeight)
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
@@ -933,7 +935,7 @@ private fun ScannerLiveBillItemRow(
                     }
                     IconButton(
                         onClick = onRemoveLine,
-                        modifier = Modifier.size(36.dp)
+                        modifier = Modifier.size(48.dp)
                     ) {
                         Icon(
                             Icons.Rounded.DeleteOutline,

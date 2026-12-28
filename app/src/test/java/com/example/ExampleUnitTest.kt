@@ -240,6 +240,95 @@ class ExampleUnitTest {
         assertEquals(72.5, com.example.ui.viewmodel.PosViewModel.resolveQuickAddCostPrice(100.0, 72.5), 0.01)
         assertEquals(0.0, com.example.ui.viewmodel.PosViewModel.resolveQuickAddCostPrice(0.0, null), 0.01)
     }
+
+    @Test
+    fun computeNextBillNumber_isMonotonicAcrossGapsAndRefunds() {
+        assertEquals("KF-1001" to 1001, KiranaRepository.computeNextBillNumber(emptyList(), 1000))
+        assertEquals("KF-1006" to 1006, KiranaRepository.computeNextBillNumber(listOf("KF-1001", "KF-1005"), 1002))
+        assertEquals("KF-1010" to 1010, KiranaRepository.computeNextBillNumber(listOf("KF-1001"), 1009))
+    }
+
+    @Test
+    fun formatReleaseNotesForDisplay_stripsMarkdownAndCompareUrls() {
+        val raw = """
+            ## What's Changed
+            - Faster barcode checkout
+            **Improved** thermal receipt print quality
+            **Full Changelog**: https://github.com/org/repo/compare/v1.0.3...v1.0.4
+        """.trimIndent()
+        val formatted = com.example.util.GitHubUpdateManager.formatReleaseNotesForDisplay(raw)
+        assertTrue(formatted.contains("What's Changed"))
+        assertTrue(formatted.contains("• Faster barcode checkout"))
+        assertTrue(formatted.contains("Improved thermal receipt print quality"))
+        assertFalse(formatted.contains("Full Changelog"))
+        assertFalse(formatted.contains("https://"))
+
+        val onlyChangelog = "**Full Changelog**: https://github.com/org/repo/compare/v1.0.3...v1.0.4"
+        assertEquals(
+            "Performance improvements, smoother billing flows, and stability updates.",
+            com.example.util.GitHubUpdateManager.formatReleaseNotesForDisplay(onlyChangelog)
+        )
+    }
+
+    @Test
+    fun groupPendingUdhaarByCustomer_groupsCaseInsensitiveAndSortsByDue() {
+        val bills = listOf(
+            com.example.data.model.Bill(id = "1", customerName = "Ramesh", paymentMethod = "UDHAAR", finalTotal = 120.0),
+            com.example.data.model.Bill(id = "2", customerName = "ramesh ", paymentMethod = "UDHAAR", finalTotal = 80.0),
+            com.example.data.model.Bill(id = "3", customerName = "Sita", paymentMethod = "UDHAAR", finalTotal = 350.0),
+            com.example.data.model.Bill(id = "4", customerName = "Mohan", paymentMethod = "CASH", finalTotal = 500.0),
+            com.example.data.model.Bill(id = "5", customerName = "Raju", paymentMethod = "UPI", finalTotal = 250.0)
+        )
+        val grouped = com.example.ui.viewmodel.PosViewModel.groupPendingUdhaarByCustomer(bills)
+        assertEquals(2, grouped.size)
+        assertEquals("Sita", grouped[0].customerName)
+        assertEquals(350.0, grouped[0].totalDue, 0.01)
+        assertEquals(1, grouped[0].pendingBills.size)
+        assertEquals("Ramesh", grouped[1].customerName)
+        assertEquals(200.0, grouped[1].totalDue, 0.01)
+        assertEquals(2, grouped[1].pendingBills.size)
+    }
+
+    @Test
+    fun safeDoubleHelpers_rejectNaNInfinityAndNegatives() {
+        assertEquals(0.0, KiranaRepository.safeNonNegativeDouble(Double.NaN), 0.001)
+        assertEquals(0.0, KiranaRepository.safeNonNegativeDouble(Double.POSITIVE_INFINITY), 0.001)
+        assertEquals(0.0, KiranaRepository.safeNonNegativeDouble(-25.5), 0.001)
+        assertEquals(42.75, KiranaRepository.safeNonNegativeDouble(42.754), 0.001)
+        assertEquals(-12.5, KiranaRepository.safeFiniteDouble(-12.5), 0.001)
+        assertEquals(0.0, KiranaRepository.safeFiniteDouble(Double.NEGATIVE_INFINITY), 0.001)
+    }
+
+    @Test
+    fun computeNextParkedTicketNumber_neverDuplicatesAfterDiscard() {
+        assertEquals(1, KiranaRepository.computeNextParkedTicketNumber(emptyList(), 0))
+        assertEquals(4, KiranaRepository.computeNextParkedTicketNumber(listOf("Hold Bill #2"), 3))
+        assertEquals(6, KiranaRepository.computeNextParkedTicketNumber(listOf("Hold Bill #5", "Ramesh"), 2))
+    }
+
+    @Test
+    fun khataReminderText_notesExtraBills_and_productRestoredEventParses() {
+        assertEquals(AuditEventType.PRODUCT_RESTORED, AuditEventType.fromRaw("PRODUCT_RESTORED"))
+        val bills = (1..7).map { idx ->
+            com.example.data.model.Bill(
+                id = "b$idx",
+                billNumber = "KF-${1000 + idx}",
+                customerName = "Rohan",
+                paymentMethod = "UDHAAR",
+                finalTotal = 50.0
+            )
+        }
+        val summary = com.example.data.model.CustomerKhataSummary(
+            customerName = "Rohan",
+            totalDue = 350.0,
+            pendingBills = bills
+        )
+        val text = com.example.ui.sheets.buildKhataReminderText(
+            summary = summary,
+            shopProfile = com.example.data.model.ShopProfile(shopName = "Dasmo Mart", upiId = "dasmo@upi")
+        )
+        assertTrue(text.contains("(+2 more)"))
+        assertTrue(text.contains("Dasmo Mart"))
+        assertTrue(text.contains("dasmo@upi"))
+    }
 }
-
-

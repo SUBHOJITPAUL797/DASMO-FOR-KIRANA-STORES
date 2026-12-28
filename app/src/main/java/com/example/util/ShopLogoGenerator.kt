@@ -121,6 +121,11 @@ object ShopLogoGenerator {
     private const val CUSTOM_LOGO_FILENAME = "shop_custom_logo.png"
     private const val RAW_UPLOAD_FILENAME = "shop_uploaded_raw.png"
 
+    fun hasSavedLogoConfig(context: Context, userId: String): Boolean {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_LOGO_STUDIO, Context.MODE_PRIVATE)
+        return prefs.contains("shape_$userId")
+    }
+
     fun loadLogoConfig(context: Context, userId: String = "default"): ShopLogoConfig {
         val prefs = context.applicationContext.getSharedPreferences(PREFS_LOGO_STUDIO, Context.MODE_PRIVATE)
         val shapeName = prefs.getString("shape_$userId", null) ?: prefs.getString("shape_latest", null)
@@ -225,6 +230,23 @@ object ShopLogoGenerator {
     fun hasSavedCustomLogo(context: Context): Boolean {
         val file = File(context.filesDir, CUSTOM_LOGO_FILENAME)
         return file.exists() && file.length() > 0L
+    }
+
+    fun exportCustomLogoPngBytes(context: Context): ByteArray? = try {
+        val file = File(context.filesDir, CUSTOM_LOGO_FILENAME)
+        if (file.exists() && file.length() > 0L && file.length() <= 2 * 1024 * 1024) {
+            file.readBytes()
+        } else null
+    } catch (_: Exception) {
+        null
+    }
+
+    fun importCustomLogoPngBytes(context: Context, bytes: ByteArray): Boolean = try {
+        if (bytes.isEmpty() || bytes.size > 2 * 1024 * 1024) return false
+        val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return false
+        saveFinalCustomLogoBitmap(context, decoded)
+    } catch (_: Exception) {
+        false
     }
 
     fun loadActiveShopOrAppLogoBitmap(context: Context, shop: ShopProfile?): Bitmap? {

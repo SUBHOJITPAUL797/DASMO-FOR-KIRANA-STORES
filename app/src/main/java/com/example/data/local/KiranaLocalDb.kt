@@ -168,6 +168,9 @@ interface KiranaDao {
     @Query("SELECT * FROM local_products WHERE id = :productId AND userId = :userId LIMIT 1")
     suspend fun getProductById(userId: String, productId: String): LocalProductEntity?
 
+    @Query("SELECT * FROM local_products WHERE userId = :userId AND LOWER(TRIM(barcode)) = LOWER(TRIM(:barcode)) LIMIT 1")
+    suspend fun findByBarcodeIgnoreCase(userId: String, barcode: String): LocalProductEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertProduct(product: LocalProductEntity)
 
@@ -180,8 +183,20 @@ interface KiranaDao {
     @Query("UPDATE local_products SET stockQty = :newStock, updatedAtMillis = :updatedAt WHERE id = :productId AND userId = :userId")
     suspend fun updateStock(userId: String, productId: String, newStock: Double, updatedAt: Long)
 
+    @Query("UPDATE local_products SET stockQty = MAX(0.0, ROUND((stockQty - :soldQty) * 100.0) / 100.0), updatedAtMillis = :updatedAt WHERE id = :productId AND userId = :userId")
+    suspend fun decrementStockAtomic(userId: String, productId: String, soldQty: Double, updatedAt: Long)
+
+    @Query("UPDATE local_products SET stockQty = ROUND((stockQty + :addedQty) * 100.0) / 100.0, updatedAtMillis = :updatedAt WHERE id = :productId AND userId = :userId")
+    suspend fun incrementStockAtomic(userId: String, productId: String, addedQty: Double, updatedAt: Long)
+
     @Query("SELECT * FROM local_bills WHERE userId = :userId ORDER BY createdAtMillis DESC")
     fun observeBills(userId: String): Flow<List<LocalBillEntity>>
+
+    @Query("SELECT billNumber FROM local_bills WHERE userId = :userId")
+    suspend fun getAllBillNumbersForUser(userId: String): List<String>
+
+    @Query("DELETE FROM local_bills WHERE id = :billId AND userId = :userId")
+    suspend fun deleteBillById(userId: String, billId: String)
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertBill(bill: LocalBillEntity)
@@ -216,19 +231,47 @@ interface KiranaDao {
     @Transaction
     suspend fun finalizeBillTransaction(
         bill: LocalBillEntity,
-        stockUpdates: Map<String, Double>,
+        stockDeductions: Map<String, Double>,
         logs: List<LocalAuditLogEntity>,
         nowMillis: Long
     ) {
         insertBill(bill)
-        stockUpdates.forEach { (productId, newStock) ->
-            updateStock(bill.userId, productId, newStock, nowMillis)
+        stockDeductions.forEach { (productId, soldQty) ->
+            if (soldQty > 0.0) {
+                decrementStockAtomic(bill.userId, productId, soldQty, nowMillis)
+            }
         }
         insertLogs(logs)
     }
 
-    @Query("UPDATE local_bills SET paymentMethod = :newPaymentMethod WHERE id = :billId AND userId = :userId")
-    suspend fun updateBillPaymentMethod(userId: String, billId: String, newPaymentMethod: String)
+    @Transaction
+    suspend fun refundBillTransaction(
+        userId: String,
+        billId: String,
+        stockRestores: Map<String, Double>,
+        log: LocalAuditLogEntity,
+        nowMillis: Long
+    ) {
+        deleteBillById(userId, billId)
+        stockRestores.forEach { (productId, restoreQty) ->
+            if (restoreQty > 0.0) {
+                incrementStockAtomic(userId, productId, restoreQty, nowMillis)
+            }
+        }
+        insertLog(log)
+    }
+
+    @Query("SELECT * FROM local_bills WHERE id = :billId AND userId = :userId LIMIT 1")
+    suspend fun getBillById(userId: String, billId: String): LocalBillEntity?
+
+    @Query("UPDATE local_bills SET paymentMethod = :newPaymentMethod WHERE id = :billId AND userId = :userId AND paymentMethod = 'UDHAAR'")
+    suspend fun updateBillPaymentMethodIfUdhaar(userId: String, billId: String, newPaymentMethod: String): Int
+
+    @Transaction
+    suspend fun restoreProductWithAudit(product: LocalProductEntity, log: LocalAuditLogEntity) {
+        upsertProduct(product)
+        insertLog(log)
+    }
 
     @Transaction
     suspend fun settleUdhaarBillTransaction(
@@ -236,10 +279,35 @@ interface KiranaDao {
         billId: String,
         settledViaMethod: String,
         log: LocalAuditLogEntity
-    ) {
-        updateBillPaymentMethod(userId, billId, settledViaMethod)
-        insertLog(log)
+    ): Boolean {
+        val updatedRows = updateBillPaymentMethodIfUdhaar(userId, billId, settledViaMethod)
+        if (updatedRows > 0) {
+            insertLog(log)
+            return true
+        }
+        return false
     }
+
+    @Transaction
+    suspend fun settleCustomerUdhaarBillsTransaction(
+        userId: String,
+        billIds: List<String>,
+        settledViaMethod: String,
+        logsByBillId: Map<String, LocalAuditLogEntity>
+    ): Int {
+        var settledCount = 0
+        for (billId in billIds) {
+            val updatedRows = updateBillPaymentMethodIfUdhaar(userId, billId, settledViaMethod)
+            if (updatedRows > 0) {
+                logsByBillId[billId]?.let { insertLog(it) }
+                settledCount++
+            }
+        }
+        return settledCount
+    }
+
+    @Query("SELECT COUNT(*) FROM local_bills WHERE userId = :userId")
+    suspend fun getBillCount(userId: String): Int
 
     @Query("SELECT * FROM local_products WHERE userId = :userId ORDER BY name COLLATE NOCASE ASC")
     suspend fun getAllProductsForUser(userId: String): List<LocalProductEntity>
@@ -262,6 +330,32 @@ interface KiranaDao {
         if (products.isNotEmpty()) upsertProducts(products)
         if (bills.isNotEmpty()) insertBills(bills)
         if (logs.isNotEmpty()) insertLogs(logs)
+    }
+
+    @Query("UPDATE local_products SET userId = :toUserId WHERE userId = :fromUserId AND id IN (:productIds)")
+    suspend fun reassignProductsByIds(fromUserId: String, toUserId: String, productIds: List<String>)
+
+    @Query("UPDATE local_bills SET userId = :toUserId WHERE userId = :fromUserId")
+    suspend fun reassignBillsUser(fromUserId: String, toUserId: String)
+
+    @Query("UPDATE local_audit_logs SET userId = :toUserId WHERE userId = :fromUserId")
+    suspend fun reassignLogsUser(fromUserId: String, toUserId: String)
+
+    @Transaction
+    suspend fun migrateUserRecords(
+        fromUserId: String,
+        toUserId: String,
+        productIdsToMove: List<String>,
+        migrationLog: LocalAuditLogEntity
+    ) {
+        if (productIdsToMove.isNotEmpty()) {
+            productIdsToMove.chunked(500).forEach { chunk ->
+                reassignProductsByIds(fromUserId, toUserId, chunk)
+            }
+        }
+        reassignBillsUser(fromUserId, toUserId)
+        reassignLogsUser(fromUserId, toUserId)
+        insertLog(migrationLog)
     }
 
     @Query("DELETE FROM local_products WHERE userId = :userId")

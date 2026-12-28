@@ -65,7 +65,8 @@ import java.util.Date
 @Composable
 fun BillsHistoryScreen(
     billsState: UiState<List<Bill>>,
-    onSelectBill: (Bill) -> Unit
+    onSelectBill: (Bill) -> Unit,
+    onOpenKhataLedger: () -> Unit = {}
 ) {
     var search by remember { mutableStateOf("") }
     var methodFilter by remember { mutableStateOf<PaymentMethod?>(null) }
@@ -139,34 +140,95 @@ fun BillsHistoryScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .border(1.dp, SaffronOrange.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
-                            .clickable {
-                                methodFilter = if (methodFilter == PaymentMethod.UDHAAR) null else PaymentMethod.UDHAAR
-                            }
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                        Column(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable {
+                                        methodFilter = if (methodFilter == PaymentMethod.UDHAAR) null else PaymentMethod.UDHAAR
+                                    },
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Pending Udhaar / Khata Collection",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = SaffronOrangeDeep,
+                                        fontWeight = FontWeight.ExtraBold
+                                    )
+                                    Text(
+                                        text = "${udhaarBills.size} unpaid bill(s) • Tap to filter or open ledger",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                                 Text(
-                                    text = "Pending Udhaar / Khata Collection",
-                                    style = MaterialTheme.typography.labelLarge,
+                                    text = BarcodeAndReceiptUtils.formatRupees(udhaarTotal),
+                                    style = MaterialTheme.typography.titleMedium,
                                     color = SaffronOrangeDeep,
                                     fontWeight = FontWeight.ExtraBold
                                 )
-                                Text(
-                                    text = "${udhaarBills.size} unpaid bill(s) • Tap to filter & settle in 1 tap",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
                             }
-                            Text(
-                                text = BarcodeAndReceiptUtils.formatRupees(udhaarTotal),
-                                style = MaterialTheme.typography.titleMedium,
-                                color = SaffronOrangeDeep,
-                                fontWeight = FontWeight.ExtraBold
-                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = SaffronOrangeDeep,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .clickable(onClick = onOpenKhataLedger)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                        horizontalArrangement = Arrangement.Center,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "Open Khata Ledger",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = Color.White,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = Color.White,
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .border(1.dp, SaffronOrange.copy(alpha = 0.5f), RoundedCornerShape(12.dp))
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .clickable {
+                                            methodFilter = if (methodFilter == PaymentMethod.UDHAAR) null else PaymentMethod.UDHAAR
+                                        }
+                                ) {
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier.padding(horizontal = 14.dp)
+                                    ) {
+                                        Text(
+                                            text = if (methodFilter == PaymentMethod.UDHAAR) "Show All" else "Filter Due",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = SaffronOrangeDeep,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -298,7 +360,7 @@ private fun BillFilterPill(
         shape = RoundedCornerShape(14.dp),
         color = bg,
         modifier = Modifier
-            .heightIn(min = 42.dp)
+            .heightIn(min = 48.dp)
             .clip(RoundedCornerShape(14.dp))
             .clickable(onClick = onClick)
     ) {

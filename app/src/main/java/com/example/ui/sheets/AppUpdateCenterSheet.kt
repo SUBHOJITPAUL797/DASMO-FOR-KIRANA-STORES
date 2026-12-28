@@ -522,7 +522,9 @@ private fun InstalledReleaseNotesCard(release: GitHubReleaseInfo) {
                 style = MaterialTheme.typography.labelLarge
             )
             Text(
-                text = release.releaseNotes.trim(),
+                text = remember(release.releaseNotes) {
+                    GitHubUpdateManager.formatReleaseNotesForDisplay(release.releaseNotes)
+                },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -610,7 +612,9 @@ private fun ReleaseUpdateCard(
                     .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(12.dp))
             ) {
                 Text(
-                    text = release.releaseNotes.trim(),
+                    text = remember(release.releaseNotes) {
+                        GitHubUpdateManager.formatReleaseNotesForDisplay(release.releaseNotes)
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     fontFamily = FontFamily.SansSerif,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
