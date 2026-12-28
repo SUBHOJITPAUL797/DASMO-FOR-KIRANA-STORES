@@ -35,6 +35,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
@@ -292,6 +293,8 @@ fun BillsHistoryScreen(
                 }
 
                 if (filtered.isEmpty()) {
+                    val hasActiveFilters = search.isNotBlank() || methodFilter != null
+                    val hasBillsAtAll = billsState.data.isNotEmpty()
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
@@ -307,20 +310,40 @@ fun BillsHistoryScreen(
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                Icons.AutoMirrored.Rounded.ReceiptLong,
+                                if (hasActiveFilters && hasBillsAtAll) Icons.Rounded.Search else Icons.AutoMirrored.Rounded.ReceiptLong,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(36.dp)
                             )
                         }
                         Spacer(Modifier.height(14.dp))
-                        Text("No completed bills yet", style = MaterialTheme.typography.titleLarge)
+                        Text(
+                            text = if (hasActiveFilters && hasBillsAtAll) "No matching bills" else "No completed bills yet",
+                            style = MaterialTheme.typography.titleLarge
+                        )
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            text = "Completed checkouts appear here for 1-tap WhatsApp receipt sharing and thermal printing.",
+                            text = if (hasActiveFilters && hasBillsAtAll) {
+                                "No bills match your current search or payment filter."
+                            } else {
+                                "Completed checkouts appear here for 1-tap WhatsApp receipt sharing and thermal printing."
+                            },
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                        if (hasActiveFilters && hasBillsAtAll) {
+                            Spacer(Modifier.height(14.dp))
+                            OutlinedButton(
+                                onClick = {
+                                    search = ""
+                                    methodFilter = null
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.heightIn(min = 48.dp)
+                            ) {
+                                Text("Clear Filters")
+                            }
+                        }
                     }
                 } else {
                     LazyColumn(

@@ -188,17 +188,53 @@ object ShopLogoGenerator {
     }
 
     fun saveUploadedRawLogo(context: Context, sourceUri: Uri): Bitmap? = try {
-        val raw = context.contentResolver.openInputStream(sourceUri)?.use { input ->
-            BitmapFactory.decodeStream(input)
-        } ?: return null
+        val raw = decodeSampledBitmapFromUri(context, sourceUri, maxDim = 1024) ?: return null
         val scaled = scaleBitmapDown(raw, 520)
+        if (scaled !== raw && !raw.isRecycled) {
+            raw.recycle()
+        }
         val file = File(context.filesDir, RAW_UPLOAD_FILENAME)
         FileOutputStream(file).use { out ->
             scaled.compress(Bitmap.CompressFormat.PNG, 100, out)
         }
         scaled
+    } catch (_: OutOfMemoryError) {
+        null
     } catch (_: Exception) {
         null
+    }
+
+    private fun computeInSampleSize(rawWidth: Int, rawHeight: Int, maxDim: Int): Int {
+        var inSampleSize = 1
+        val largest = max(rawWidth, rawHeight)
+        while ((largest / inSampleSize) > maxDim * 2) {
+            inSampleSize *= 2
+        }
+        return inSampleSize.coerceAtLeast(1)
+    }
+
+    private fun decodeSampledBitmapFromUri(context: Context, uri: Uri, maxDim: Int): Bitmap? {
+        val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        context.contentResolver.openInputStream(uri)?.use { input ->
+            BitmapFactory.decodeStream(input, null, boundsOpts)
+        } ?: return null
+        if (boundsOpts.outWidth <= 0 || boundsOpts.outHeight <= 0) return null
+        val decodeOpts = BitmapFactory.Options().apply {
+            inSampleSize = computeInSampleSize(boundsOpts.outWidth, boundsOpts.outHeight, maxDim)
+        }
+        return context.contentResolver.openInputStream(uri)?.use { input ->
+            BitmapFactory.decodeStream(input, null, decodeOpts)
+        }
+    }
+
+    private fun decodeSampledBitmapFromBytes(bytes: ByteArray, maxDim: Int): Bitmap? {
+        val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, boundsOpts)
+        if (boundsOpts.outWidth <= 0 || boundsOpts.outHeight <= 0) return null
+        val decodeOpts = BitmapFactory.Options().apply {
+            inSampleSize = computeInSampleSize(boundsOpts.outWidth, boundsOpts.outHeight, maxDim)
+        }
+        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts)
     }
 
     fun loadUploadedRawLogo(context: Context): Bitmap? = try {
@@ -243,10 +279,77 @@ object ShopLogoGenerator {
 
     fun importCustomLogoPngBytes(context: Context, bytes: ByteArray): Boolean = try {
         if (bytes.isEmpty() || bytes.size > 2 * 1024 * 1024) return false
-        val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return false
-        saveFinalCustomLogoBitmap(context, decoded)
+        val decoded = decodeSampledBitmapFromBytes(bytes, maxDim = 640) ?: return false
+        try {
+            saveFinalCustomLogoBitmap(context, decoded)
+        } finally {
+            if (!decoded.isRecycled) decoded.recycle()
+        }
+    } catch (_: OutOfMemoryError) {
+        false
     } catch (_: Exception) {
         false
+    }
+
+    fun exportRawUploadedLogoPngBytes(context: Context): ByteArray? = try {
+        val file = File(context.filesDir, RAW_UPLOAD_FILENAME)
+        if (file.exists() && file.length() > 0L && file.length() <= 2 * 1024 * 1024) {
+            file.readBytes()
+        } else null
+    } catch (_: Exception) {
+        null
+    }
+
+    fun importRawUploadedLogoPngBytes(context: Context, bytes: ByteArray): Boolean = try {
+        if (bytes.isEmpty() || bytes.size > 2 * 1024 * 1024) return false
+        val decoded = decodeSampledBitmapFromBytes(bytes, maxDim = 640) ?: return false
+        val scaled = scaleBitmapDown(decoded, 520)
+        try {
+            val file = File(context.filesDir, RAW_UPLOAD_FILENAME)
+            FileOutputStream(file).use { out ->
+                scaled.compress(Bitmap.CompressFormat.PNG, 100, out)
+            }
+            true
+        } finally {
+            if (scaled !== decoded && !scaled.isRecycled) scaled.recycle()
+            if (!decoded.isRecycled) decoded.recycle()
+        }
+    } catch (_: OutOfMemoryError) {
+        false
+    } catch (_: Exception) {
+        false
+    }
+
+    fun clearLogoDataForUser(context: Context, userId: String?) {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_LOGO_STUDIO, Context.MODE_PRIVATE)
+        val keysForUser = if (!userId.isNullOrBlank()) {
+            listOf(
+                "shape_$userId",
+                "palette_$userId",
+                "motif_$userId",
+                "border_$userId",
+                "monogram_$userId",
+                "ribbon_$userId",
+                "show_banner_$userId",
+                "remove_bg_$userId",
+                "tolerance_$userId",
+                "inner_holes_$userId",
+                "zoom_$userId",
+                "badge_behind_$userId"
+            )
+        } else emptyList()
+
+        val editor = prefs.edit()
+        keysForUser.forEach { editor.remove(it) }
+        val hasOtherSavedProfiles = prefs.all.keys.any { key ->
+            key.startsWith("shape_") && key != "shape_latest" && key != "shape_$userId"
+        }
+        if (userId.isNullOrBlank() || !hasOtherSavedProfiles) {
+            editor.clear()
+            runCatching { File(context.filesDir, CUSTOM_LOGO_FILENAME).delete() }
+            runCatching { File(context.filesDir, RAW_UPLOAD_FILENAME).delete() }
+        }
+        editor.apply()
     }
 
     fun loadActiveShopOrAppLogoBitmap(context: Context, shop: ShopProfile?): Bitmap? {
@@ -503,7 +606,13 @@ object ShopLogoGenerator {
                 cx + drawW / 2f,
                 centerY + drawH / 2f
             )
-            canvas.drawBitmap(processed, null, dst, Paint(Paint.FILTER_BITMAP_FLAG))
+            try {
+                canvas.drawBitmap(processed, null, dst, Paint(Paint.FILTER_BITMAP_FLAG))
+            } finally {
+                if (processed !== uploadedPhoto && !processed.isRecycled) {
+                    processed.recycle()
+                }
+            }
         } else {
             drawCenterMotif(
                 canvas = canvas,

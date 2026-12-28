@@ -24,6 +24,7 @@ import com.example.data.model.ProductUnitType
 import com.example.data.model.ShopProfile
 import com.example.data.model.StickerPrintSelection
 import com.example.util.BarcodeAndReceiptUtils
+import com.example.util.GitHubUpdateManager
 import com.example.util.LogoBadgeShape
 import com.example.util.LogoBorderStyle
 import com.example.util.LogoCenterMotif
@@ -996,6 +997,10 @@ class KiranaRepository(
             val profile = loadLocalProfile(backupContext, uid, auth?.currentUser?.displayName)
             val logoConfig = backupContext?.let { ShopLogoGenerator.loadLogoConfig(it, uid) }
             val customLogoBytes = backupContext?.let { ShopLogoGenerator.exportCustomLogoPngBytes(it) }
+            val rawUploadedLogoBytes = backupContext?.let { ShopLogoGenerator.exportRawUploadedLogoPngBytes(it) }
+            val lastBillSeq = backupContext?.applicationContext
+                ?.getSharedPreferences(PREFS_SHOP_PROFILE, Context.MODE_PRIVATE)
+                ?.getInt("last_bill_seq_$uid", 1000) ?: 1000
 
             val parkedCarts = loadParkedCartsLocal(backupContext, uid)
             val refundedBillIds = loadRefundedBillTombstones(backupContext, uid)
@@ -1004,6 +1009,7 @@ class KiranaRepository(
             val root = org.json.JSONObject().apply {
                 put("schemaVersion", 2)
                 put("exportedAtMillis", System.currentTimeMillis())
+                put("lastBillSeq", lastBillSeq)
                 put(
                     "shopProfile",
                     org.json.JSONObject().apply {
@@ -1036,6 +1042,12 @@ class KiranaRepository(
                     put(
                         "customLogoBase64",
                         Base64.encodeToString(customLogoBytes, Base64.NO_WRAP)
+                    )
+                }
+                if (rawUploadedLogoBytes != null && rawUploadedLogoBytes.isNotEmpty()) {
+                    put(
+                        "rawUploadedLogoBase64",
+                        Base64.encodeToString(rawUploadedLogoBytes, Base64.NO_WRAP)
                     )
                 }
                 put("parkedCarts", encodeParkedCartsJson(parkedCarts))
@@ -1309,6 +1321,24 @@ class KiranaRepository(
                 val decodedBytes = runCatching { Base64.decode(logoBase64, Base64.DEFAULT) }.getOrNull()
                 if (decodedBytes != null && ShopLogoGenerator.importCustomLogoPngBytes(restoreContext, decodedBytes)) {
                     logoRestored = true
+                }
+            }
+
+            val rawLogoBase64 = root.optString("rawUploadedLogoBase64", "")
+            if (rawLogoBase64.isNotBlank() && restoreContext != null) {
+                val decodedRawBytes = runCatching { Base64.decode(rawLogoBase64, Base64.DEFAULT) }.getOrNull()
+                if (decodedRawBytes != null) {
+                    ShopLogoGenerator.importRawUploadedLogoPngBytes(restoreContext, decodedRawBytes)
+                }
+            }
+
+            val savedBillSeq = root.optInt("lastBillSeq", 0)
+            if (savedBillSeq > 0 && restoreContext != null) {
+                val shopPrefs = restoreContext.applicationContext
+                    .getSharedPreferences(PREFS_SHOP_PROFILE, Context.MODE_PRIVATE)
+                val currentBillSeq = shopPrefs.getInt("last_bill_seq_$uid", 1000)
+                if (savedBillSeq > currentBillSeq) {
+                    shopPrefs.edit().putInt("last_bill_seq_$uid", savedBillSeq).apply()
                 }
             }
 
@@ -1652,24 +1682,51 @@ class KiranaRepository(
             try {
                 BarcodeAndReceiptUtils.clearCachedShareFiles(context)
                 if (wipeRoomRecords) {
+                    val shopPrefs = context.applicationContext
+                        .getSharedPreferences(PREFS_SHOP_PROFILE, Context.MODE_PRIVATE)
+                    val parkedPrefs = context.applicationContext
+                        .getSharedPreferences(PREFS_PARKED_CARTS, Context.MODE_PRIVATE)
+                    val refundedPrefs = context.applicationContext
+                        .getSharedPreferences(PREFS_REFUNDED_BILLS, Context.MODE_PRIVATE)
+
                     if (localDao != null && !userId.isNullOrBlank()) {
                         localDao.clearAllUserData(userId)
                     }
-                    context.applicationContext
-                        .getSharedPreferences(PREFS_SHOP_PROFILE, Context.MODE_PRIVATE)
-                        .edit()
-                        .clear()
-                        .apply()
-                    context.applicationContext
-                        .getSharedPreferences(PREFS_PARKED_CARTS, Context.MODE_PRIVATE)
-                        .edit()
-                        .clear()
-                        .apply()
-                    context.applicationContext
-                        .getSharedPreferences(PREFS_REFUNDED_BILLS, Context.MODE_PRIVATE)
-                        .edit()
-                        .clear()
-                        .apply()
+
+                    if (!userId.isNullOrBlank()) {
+                        val shopEditor = shopPrefs.edit()
+                            .remove("shop_name_$userId")
+                            .remove("owner_name_$userId")
+                            .remove("upi_id_$userId")
+                            .remove("phone_$userId")
+                            .remove("last_bill_seq_$userId")
+                            .remove("dismissed_offline_migration_$userId")
+                        val hasOtherShopProfiles = shopPrefs.all.keys.any { key ->
+                            key.startsWith("shop_name_") &&
+                                key != "shop_name_latest" &&
+                                key != "shop_name_$userId"
+                        }
+                        if (!hasOtherShopProfiles) {
+                            shopEditor.clear()
+                        }
+                        shopEditor.apply()
+
+                        parkedPrefs.edit()
+                            .remove("parked_carts_$userId")
+                            .remove("parked_seq_$userId")
+                            .apply()
+
+                        refundedPrefs.edit()
+                            .remove("refunded_ids_$userId")
+                            .apply()
+                    } else {
+                        shopPrefs.edit().clear().apply()
+                        parkedPrefs.edit().clear().apply()
+                        refundedPrefs.edit().clear().apply()
+                    }
+
+                    ShopLogoGenerator.clearLogoDataForUser(context, userId)
+                    GitHubUpdateManager.clearDownloadedUpdates(context)
                 }
                 val databaseId = context.applicationContext.getString(R.string.firestore_database_id)
                 val db = FirebaseFirestore.getInstance(databaseId)

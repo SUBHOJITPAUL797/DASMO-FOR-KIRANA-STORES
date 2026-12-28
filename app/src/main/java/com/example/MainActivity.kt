@@ -253,6 +253,7 @@ private fun MainPosShell(
     var logoRevision by remember { mutableStateOf(0) }
     var showUpdateCenterSheet by remember { mutableStateOf(false) }
     var showKhataLedgerSheet by remember { mutableStateOf(false) }
+    var showWipeConfirmDialog by remember { mutableStateOf(false) }
 
     var autoCheckUpdates by remember {
         mutableStateOf(GitHubUpdateManager.isAutoCheckEnabled(context))
@@ -731,8 +732,22 @@ private fun MainPosShell(
             onDecrementPack = { viewModel.decrementPackInCart(it) },
             onRemoveLine = { viewModel.removeCartLine(it) },
             onClearCart = {
+                val snapshotItems = cartItems
+                val snapshotNegotiated = negotiatedTotal
                 viewModel.clearCart()
                 showCheckoutSheet = false
+                if (snapshotItems.isNotEmpty()) {
+                    scope.launch {
+                        val res = snackbarHostState.showSnackbar(
+                            message = "Cleared ${snapshotItems.size} item(s) from bill",
+                            actionLabel = "Undo",
+                            duration = androidx.compose.material3.SnackbarDuration.Long
+                        )
+                        if (res == androidx.compose.material3.SnackbarResult.ActionPerformed) {
+                            viewModel.restoreCart(snapshotItems, snapshotNegotiated)
+                        }
+                    }
+                }
             },
             onApplyNegotiatedTotal = { viewModel.applyNegotiatedTotal(it) },
             onParkCart = { customerName ->
@@ -760,7 +775,9 @@ private fun MainPosShell(
             customLogoBitmap = activeLogoBitmap,
             onSettleUdhaar = { method ->
                 viewModel.settleUdhaarBill(activeReceipt, method)
-                selectedReceiptBill = activeReceipt.copy(paymentMethod = method.name)
+                if (selectedReceiptBill?.id == activeReceipt.id) {
+                    selectedReceiptBill = activeReceipt.copy(paymentMethod = method.name)
+                }
             },
             onRefundBill = {
                 viewModel.refundBill(activeReceipt) {
@@ -890,19 +907,7 @@ private fun MainPosShell(
             },
             onWipeLocalAndSignOut = {
                 showSettingsSheet = false
-                AuthManager.signOut(
-                    credentialManager = credentialManager,
-                    scope = scope,
-                    onBeforeSignOut = {
-                        KiranaRepository.clearLocalDeviceData(
-                            context = context,
-                            localDao = KiranaDatabase.getInstance(context).kiranaDao(),
-                            userId = currentUserId,
-                            wipeRoomRecords = true
-                        )
-                    },
-                    onSignOutComplete = onSignedOut
-                )
+                showWipeConfirmDialog = true
             },
             onDismiss = { showSettingsSheet = false }
         )
@@ -984,6 +989,28 @@ private fun MainPosShell(
             onKeepSeparate = {
                 viewModel.dismissOfflineMigrationPrompt()
             }
+        )
+    }
+
+    if (showWipeConfirmDialog) {
+        com.example.ui.sheets.ConfirmWipeLocalDataDialog(
+            onConfirm = {
+                showWipeConfirmDialog = false
+                AuthManager.signOut(
+                    credentialManager = credentialManager,
+                    scope = scope,
+                    onBeforeSignOut = {
+                        KiranaRepository.clearLocalDeviceData(
+                            context = context,
+                            localDao = KiranaDatabase.getInstance(context).kiranaDao(),
+                            userId = currentUserId,
+                            wipeRoomRecords = true
+                        )
+                    },
+                    onSignOutComplete = onSignedOut
+                )
+            },
+            onDismiss = { showWipeConfirmDialog = false }
         )
     }
 }

@@ -57,8 +57,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -862,6 +864,8 @@ fun BarcodeLabelSheet(
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var isSharingLabel by remember { mutableStateOf(false) }
     val isLoose = product.parsedUnitType == ProductUnitType.LOOSE
     var selectedPreset by remember(product.id) { mutableStateOf(StickerWeightPreset.OPEN_SHELF) }
     var copies by remember(product.id) { mutableIntStateOf(8) }
@@ -931,6 +935,7 @@ fun BarcodeLabelSheet(
                                 shape = RoundedCornerShape(12.dp),
                                 color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
                                 modifier = Modifier
+                                    .heightIn(min = 48.dp)
                                     .clip(RoundedCornerShape(12.dp))
                                     .border(
                                         1.dp,
@@ -939,13 +944,17 @@ fun BarcodeLabelSheet(
                                     )
                                     .clickable { selectedPreset = preset }
                             ) {
-                                Text(
-                                    text = preset.chipLabel,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = if (active) Color.White else MaterialTheme.colorScheme.onSurface,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.padding(horizontal = 13.dp, vertical = 9.dp)
-                                )
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                                ) {
+                                    Text(
+                                        text = preset.chipLabel,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = if (active) Color.White else MaterialTheme.colorScheme.onSurface,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
                             }
                         }
                     }
@@ -1029,14 +1038,24 @@ fun BarcodeLabelSheet(
             ) {
                 OutlinedButton(
                     onClick = {
-                        BarcodeAndReceiptUtils.shareBarcodeLabel(
-                            context = context,
-                            product = product,
-                            shopName = shopName,
-                            preset = selectedPreset,
-                            sizeConfig = sizeConfig
-                        )
+                        if (!isSharingLabel) {
+                            scope.launch {
+                                isSharingLabel = true
+                                try {
+                                    BarcodeAndReceiptUtils.shareBarcodeLabelAsync(
+                                        context = context,
+                                        product = product,
+                                        shopName = shopName,
+                                        preset = selectedPreset,
+                                        sizeConfig = sizeConfig
+                                    )
+                                } finally {
+                                    isSharingLabel = false
+                                }
+                            }
+                        }
                     },
+                    enabled = !isSharingLabel,
                     shape = RoundedCornerShape(14.dp),
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
                     modifier = Modifier
@@ -1047,7 +1066,7 @@ fun BarcodeLabelSheet(
                     Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        text = "Share PNG",
+                        text = if (isSharingLabel) "Preparing..." else "Share PNG",
                         maxLines = 1,
                         softWrap = false,
                         overflow = TextOverflow.Ellipsis

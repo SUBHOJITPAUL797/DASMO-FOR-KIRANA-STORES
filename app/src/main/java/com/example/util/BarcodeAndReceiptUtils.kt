@@ -81,16 +81,23 @@ object BarcodeAndReceiptUtils {
         return "upi://pay?pa=$cleanVpa&pn=$cleanName&am=$formattedAmt&cu=INR&tn=$note"
     }
 
+    private const val MAX_RECEIPT_BITMAP_HEIGHT = 4096
+
     fun generateQrBitmap(content: String, sizePx: Int = 520): Bitmap? = try {
         val hints = mapOf(EncodeHintType.MARGIN to 1)
         val matrix = QRCodeWriter().encode(content, BarcodeFormat.QR_CODE, sizePx, sizePx, hints)
-        val bmp = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
-        for (x in 0 until sizePx) {
-            for (y in 0 until sizePx) {
-                bmp.setPixel(x, y, if (matrix[x, y]) Color.BLACK else Color.WHITE)
+        val pixels = IntArray(sizePx * sizePx)
+        for (y in 0 until sizePx) {
+            val rowOffset = y * sizePx
+            for (x in 0 until sizePx) {
+                pixels[rowOffset + x] = if (matrix[x, y]) Color.BLACK else Color.WHITE
             }
         }
-        bmp
+        Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888).apply {
+            setPixels(pixels, 0, sizePx, 0, 0, sizePx, sizePx)
+        }
+    } catch (_: OutOfMemoryError) {
+        null
     } catch (_: Exception) {
         null
     }
@@ -99,13 +106,18 @@ object BarcodeAndReceiptUtils {
         val safeContent = content.trim().ifBlank { "KF-0001" }
         val hints = mapOf(EncodeHintType.MARGIN to 4)
         val matrix = MultiFormatWriter().encode(safeContent, BarcodeFormat.CODE_128, widthPx, heightPx, hints)
-        val bmp = Bitmap.createBitmap(widthPx, heightPx, Bitmap.Config.ARGB_8888)
-        for (x in 0 until widthPx) {
-            for (y in 0 until heightPx) {
-                bmp.setPixel(x, y, if (matrix[x, y]) Color.BLACK else Color.WHITE)
+        val pixels = IntArray(widthPx * heightPx)
+        for (y in 0 until heightPx) {
+            val rowOffset = y * widthPx
+            for (x in 0 until widthPx) {
+                pixels[rowOffset + x] = if (matrix[x, y]) Color.BLACK else Color.WHITE
             }
         }
-        bmp
+        Bitmap.createBitmap(widthPx, heightPx, Bitmap.Config.ARGB_8888).apply {
+            setPixels(pixels, 0, widthPx, 0, 0, widthPx, heightPx)
+        }
+    } catch (_: OutOfMemoryError) {
+        null
     } catch (_: Exception) {
         null
     }
@@ -271,15 +283,17 @@ object BarcodeAndReceiptUtils {
         val effectiveShop = resolveEffectiveShopProfile(context, shop, bill.userId)
         val text = buildWhatsAppBillText(bill, effectiveShop, context)
         val imageUri = withContext(Dispatchers.IO) {
-            val receiptBitmap = renderReceiptBitmap(context, bill, effectiveShop)
-            val uri = saveBitmapToCache(
-                context,
-                "receipts",
-                "bill_${bill.billNumber}_${System.currentTimeMillis()}.png",
-                receiptBitmap
-            )
-            receiptBitmap.recycle()
-            uri
+            val receiptBitmap = renderReceiptBitmap(context, bill, effectiveShop) ?: return@withContext null
+            try {
+                saveBitmapToCache(
+                    context,
+                    "receipts",
+                    "bill_${bill.billNumber}_${System.currentTimeMillis()}.png",
+                    receiptBitmap
+                )
+            } finally {
+                receiptBitmap.recycle()
+            }
         }
         launchReceiptShareIntent(context, effectiveShop, bill, text, imageUri, preferWhatsApp)
     }
@@ -288,13 +302,18 @@ object BarcodeAndReceiptUtils {
         val effectiveShop = resolveEffectiveShopProfile(context, shop, bill.userId)
         val text = buildWhatsAppBillText(bill, effectiveShop, context)
         val receiptBitmap = renderReceiptBitmap(context, bill, effectiveShop)
-        val imageUri = saveBitmapToCache(
-            context,
-            "receipts",
-            "bill_${bill.billNumber}_${System.currentTimeMillis()}.png",
-            receiptBitmap
-        )
-        receiptBitmap.recycle()
+        val imageUri = receiptBitmap?.let { bmp ->
+            try {
+                saveBitmapToCache(
+                    context,
+                    "receipts",
+                    "bill_${bill.billNumber}_${System.currentTimeMillis()}.png",
+                    bmp
+                )
+            } finally {
+                bmp.recycle()
+            }
+        }
         launchReceiptShareIntent(context, effectiveShop, bill, text, imageUri, preferWhatsApp)
     }
 
@@ -343,6 +362,44 @@ object BarcodeAndReceiptUtils {
         }
     }
 
+    suspend fun shareBarcodeLabelAsync(
+        context: Context,
+        product: Product,
+        shopName: String,
+        preset: StickerWeightPreset = StickerWeightPreset.OPEN_SHELF,
+        sizeConfig: StickerSizeConfig = StickerSizeConfig()
+    ) {
+        val resolvedShopName = resolveEffectiveShopProfile(
+            context = context,
+            shop = ShopProfile(shopName = shopName),
+            userId = product.userId
+        ).shopName
+        val selection = StickerPrintSelection(product = product, copies = 1, preset = preset)
+        val uri = withContext(Dispatchers.IO) {
+            val labelBmp = renderSingleStickerBitmap(selection, resolvedShopName, sizeConfig) ?: return@withContext null
+            val safeCode = selection.encodedBarcode.replace(Regex("[^A-Za-z0-9_-]"), "_")
+            try {
+                saveBitmapToCache(
+                    context,
+                    "labels",
+                    "label_${safeCode}_${sizeConfig.safeWidthMm}x${sizeConfig.safeHeightMm}.png",
+                    labelBmp
+                )
+            } finally {
+                labelBmp.recycle()
+            }
+        } ?: run {
+            Toast.makeText(context, "Could not render barcode label image.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        launchLabelShareIntent(
+            context = context,
+            uri = uri,
+            text = "*$resolvedShopName* • ${product.name} (${selection.stickerSubtitle} • ${selection.encodedBarcode}) — ${formatRupees(selection.stickerPrice)}\n_Generated with Dasmo KiranaFlow App_",
+            chooserTitle = "Share Barcode Sticker"
+        )
+    }
+
     fun shareBarcodeLabel(
         context: Context,
         product: Product,
@@ -358,17 +415,36 @@ object BarcodeAndReceiptUtils {
         val selection = StickerPrintSelection(product = product, copies = 1, preset = preset)
         val labelBmp = renderSingleStickerBitmap(selection, resolvedShopName, sizeConfig) ?: return
         val safeCode = selection.encodedBarcode.replace(Regex("[^A-Za-z0-9_-]"), "_")
-        val uri = saveBitmapToCache(context, "labels", "label_${safeCode}_${sizeConfig.safeWidthMm}x${sizeConfig.safeHeightMm}.png", labelBmp) ?: return
+        val uri = try {
+            saveBitmapToCache(context, "labels", "label_${safeCode}_${sizeConfig.safeWidthMm}x${sizeConfig.safeHeightMm}.png", labelBmp)
+        } finally {
+            labelBmp.recycle()
+        } ?: return
+        launchLabelShareIntent(
+            context = context,
+            uri = uri,
+            text = "*$resolvedShopName* • ${product.name} (${selection.stickerSubtitle} • ${selection.encodedBarcode}) — ${formatRupees(selection.stickerPrice)}\n_Generated with Dasmo KiranaFlow App_",
+            chooserTitle = "Share Barcode Sticker"
+        )
+    }
+
+    private fun launchLabelShareIntent(
+        context: Context,
+        uri: Uri,
+        text: String,
+        chooserTitle: String
+    ) {
         val intent = Intent(Intent.ACTION_SEND).apply {
             type = "image/png"
             putExtra(Intent.EXTRA_STREAM, uri)
-            putExtra(
-                Intent.EXTRA_TEXT,
-                "*$resolvedShopName* • ${product.name} (${selection.stickerSubtitle} • ${selection.encodedBarcode}) — ${formatRupees(selection.stickerPrice)}\n_Generated with Dasmo KiranaFlow App_"
-            )
+            putExtra(Intent.EXTRA_TEXT, text)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
-        context.startActivity(Intent.createChooser(intent, "Share Barcode Sticker"))
+        try {
+            context.startActivity(Intent.createChooser(intent, chooserTitle))
+        } catch (_: Exception) {
+            Toast.makeText(context, "No compatible sharing app found on this device.", Toast.LENGTH_SHORT).show()
+        }
     }
 
     fun printBarcodeLabelSheet(
@@ -443,43 +519,81 @@ object BarcodeAndReceiptUtils {
                 val doc = pdfDocument ?: return
                 val bitmapCache = mutableMapOf<String, Bitmap?>()
 
-                for (pageIndex in 0 until totalPages) {
-                    if (cancellationSignal?.isCanceled == true) {
-                        doc.close()
-                        pdfDocument = null
-                        callback.onWriteCancelled()
-                        return
-                    }
-                    val page = doc.startPage(pageIndex)
-                    val startIdx = pageIndex * perPage
-                    val endIdx = minOf(startIdx + perPage, expandedStickers.size)
-                    val pageItems = expandedStickers.subList(startIdx, endIdx)
-
-                    drawStickerGridToCanvas(
-                        canvas = page.canvas,
-                        pageWidth = page.info.pageWidth.toFloat(),
-                        pageHeight = page.info.pageHeight.toFloat(),
-                        stickers = pageItems,
-                        shopName = resolvedShopName,
-                        sizeConfig = sizeConfig,
-                        bitmapCache = bitmapCache,
-                        scale = 1.0f
-                    )
-                    doc.finishPage(page)
-                }
-
                 try {
-                    doc.writeTo(FileOutputStream(destination.fileDescriptor))
+                    for (pageIndex in 0 until totalPages) {
+                        if (cancellationSignal?.isCanceled == true) {
+                            callback.onWriteCancelled()
+                            return
+                        }
+                        val page = doc.startPage(pageIndex)
+                        val startIdx = pageIndex * perPage
+                        val endIdx = minOf(startIdx + perPage, expandedStickers.size)
+                        val pageItems = expandedStickers.subList(startIdx, endIdx)
+
+                        drawStickerGridToCanvas(
+                            canvas = page.canvas,
+                            pageWidth = page.info.pageWidth.toFloat(),
+                            pageHeight = page.info.pageHeight.toFloat(),
+                            stickers = pageItems,
+                            shopName = resolvedShopName,
+                            sizeConfig = sizeConfig,
+                            bitmapCache = bitmapCache,
+                            scale = 1.0f
+                        )
+                        doc.finishPage(page)
+                    }
+
+                    FileOutputStream(destination.fileDescriptor).use { out ->
+                        doc.writeTo(out)
+                    }
                     callback.onWriteFinished(arrayOf(PageRange.ALL_PAGES))
                 } catch (e: Exception) {
                     callback.onWriteFailed(e.message)
                 } finally {
+                    bitmapCache.values.forEach { bmp ->
+                        if (bmp != null && !bmp.isRecycled) bmp.recycle()
+                    }
+                    bitmapCache.clear()
                     doc.close()
                     pdfDocument = null
                 }
             }
         }
         printManager.print(jobName, adapter, PrintAttributes.Builder().build())
+    }
+
+    suspend fun shareMultiBarcodeSheetPreviewAsync(
+        context: Context,
+        selections: List<StickerPrintSelection>,
+        shopName: String,
+        sizeConfig: StickerSizeConfig = StickerSizeConfig()
+    ) {
+        val resolvedShopName = resolveEffectiveShopProfile(
+            context = context,
+            shop = ShopProfile(shopName = shopName)
+        ).shopName
+        val perPage = sizeConfig.stickersPerPage
+        val expandedStickers = selections
+            .filter { it.copies > 0 }
+            .flatMap { sel -> List(sel.copies) { sel } }
+            .take(perPage)
+        if (expandedStickers.isEmpty()) return
+
+        val uri = withContext(Dispatchers.IO) {
+            renderAndSaveMultiStickerSheet(context, expandedStickers, resolvedShopName, sizeConfig)
+        } ?: run {
+            Toast.makeText(context, "Could not render sticker sheet image.", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        val summaryText = selections.filter { it.copies > 0 }
+            .joinToString("\n") { "• ${it.product.name} (${it.effectivePreset.chipLabel}) x${it.copies} — ${it.encodedBarcode}" }
+        launchLabelShareIntent(
+            context = context,
+            uri = uri,
+            text = "*$resolvedShopName* • Printable Barcode Sticker Sheet (${sizeConfig.safeWidthMm}×${sizeConfig.safeHeightMm}mm • ${sizeConfig.safeColumns} col):\n$summaryText\n\n_Generated with Dasmo KiranaFlow App_",
+            chooserTitle = "Share Sticker Sheet"
+        )
     }
 
     fun shareMultiBarcodeSheetPreview(
@@ -499,45 +613,60 @@ object BarcodeAndReceiptUtils {
             .take(perPage)
         if (expandedStickers.isEmpty()) return
 
+        val uri = renderAndSaveMultiStickerSheet(context, expandedStickers, resolvedShopName, sizeConfig) ?: return
+        val summaryText = selections.filter { it.copies > 0 }
+            .joinToString("\n") { "• ${it.product.name} (${it.effectivePreset.chipLabel}) x${it.copies} — ${it.encodedBarcode}" }
+        launchLabelShareIntent(
+            context = context,
+            uri = uri,
+            text = "*$resolvedShopName* • Printable Barcode Sticker Sheet (${sizeConfig.safeWidthMm}×${sizeConfig.safeHeightMm}mm • ${sizeConfig.safeColumns} col):\n$summaryText\n\n_Generated with Dasmo KiranaFlow App_",
+            chooserTitle = "Share Sticker Sheet"
+        )
+    }
+
+    private fun renderAndSaveMultiStickerSheet(
+        context: Context,
+        expandedStickers: List<StickerPrintSelection>,
+        resolvedShopName: String,
+        sizeConfig: StickerSizeConfig
+    ): Uri? {
         val cols = sizeConfig.safeColumns
         val width = 1160
         val rowsNeeded = ceil(expandedStickers.size / cols.toDouble()).toInt().coerceAtLeast(1)
         val cellHeightPx = ((width / cols) / sizeConfig.aspectRatio).toInt().coerceIn(210, 460)
-        val height = 110 + (rowsNeeded * (cellHeightPx + 24))
-        val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(bmp)
-        canvas.drawColor(Color.WHITE)
-
-        drawStickerGridToCanvas(
-            canvas = canvas,
-            pageWidth = width.toFloat(),
-            pageHeight = height.toFloat(),
-            stickers = expandedStickers,
-            shopName = resolvedShopName,
-            sizeConfig = sizeConfig,
-            bitmapCache = mutableMapOf(),
-            scale = 1.85f
-        )
-
-        val uri = saveBitmapToCache(
-            context,
-            "labels",
-            "sticker_sheet_${sizeConfig.safeWidthMm}x${sizeConfig.safeHeightMm}mm_${System.currentTimeMillis()}.png",
-            bmp
-        ) ?: return
-
-        val summaryText = selections.filter { it.copies > 0 }
-            .joinToString("\n") { "• ${it.product.name} (${it.effectivePreset.chipLabel}) x${it.copies} — ${it.encodedBarcode}" }
-        val intent = Intent(Intent.ACTION_SEND).apply {
-            type = "image/png"
-            putExtra(Intent.EXTRA_STREAM, uri)
-            putExtra(
-                Intent.EXTRA_TEXT,
-                "*$resolvedShopName* • Printable Barcode Sticker Sheet (${sizeConfig.safeWidthMm}×${sizeConfig.safeHeightMm}mm • ${sizeConfig.safeColumns} col):\n$summaryText\n\n_Generated with Dasmo KiranaFlow App_"
-            )
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        val height = (110 + (rowsNeeded * (cellHeightPx + 24))).coerceAtMost(MAX_RECEIPT_BITMAP_HEIGHT)
+        val bitmapCache = mutableMapOf<String, Bitmap?>()
+        val bmp = try {
+            Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        } catch (_: OutOfMemoryError) {
+            return null
         }
-        context.startActivity(Intent.createChooser(intent, "Share Sticker Sheet"))
+        return try {
+            val canvas = Canvas(bmp)
+            canvas.drawColor(Color.WHITE)
+            drawStickerGridToCanvas(
+                canvas = canvas,
+                pageWidth = width.toFloat(),
+                pageHeight = height.toFloat(),
+                stickers = expandedStickers,
+                shopName = resolvedShopName,
+                sizeConfig = sizeConfig,
+                bitmapCache = bitmapCache,
+                scale = 1.85f
+            )
+            saveBitmapToCache(
+                context,
+                "labels",
+                "sticker_sheet_${sizeConfig.safeWidthMm}x${sizeConfig.safeHeightMm}mm_${System.currentTimeMillis()}.png",
+                bmp
+            )
+        } finally {
+            bitmapCache.values.forEach { cached ->
+                if (cached != null && !cached.isRecycled) cached.recycle()
+            }
+            bitmapCache.clear()
+            if (!bmp.isRecycled) bmp.recycle()
+        }
     }
 
     private fun drawStickerGridToCanvas(
@@ -849,7 +978,9 @@ object BarcodeAndReceiptUtils {
                         )
                         doc.finishPage(page)
                     }
-                    doc.writeTo(FileOutputStream(destination.fileDescriptor))
+                    FileOutputStream(destination.fileDescriptor).use { out ->
+                        doc.writeTo(out)
+                    }
                     callback.onWriteFinished(arrayOf(PageRange.ALL_PAGES))
                 } catch (e: Exception) {
                     callback.onWriteFailed(e.message)
@@ -941,7 +1072,11 @@ object BarcodeAndReceiptUtils {
 
         val maxBarcodeH = (height - 48f - cursorY).coerceAtLeast(70f)
         val barcodeH = (maxBarcodeH * sizeConfig.barcodeHeightScale.coerceIn(0.65f, 1.25f)).coerceAtMost(maxBarcodeH)
-        canvas.drawBitmap(barcodeBmp, null, RectF(36f, cursorY, width - 36f, cursorY + barcodeH), null)
+        try {
+            canvas.drawBitmap(barcodeBmp, null, RectF(36f, cursorY, width - 36f, cursorY + barcodeH), null)
+        } finally {
+            if (!barcodeBmp.isRecycled) barcodeBmp.recycle()
+        }
         canvas.drawText(selection.encodedBarcode, width / 2f, height - 22f, codePaint)
         return bmp
     }
@@ -985,18 +1120,30 @@ object BarcodeAndReceiptUtils {
         context: Context?,
         bill: Bill,
         shop: ShopProfile?
-    ): Bitmap {
+    ): Bitmap? {
         val effectiveShop = resolveEffectiveShopProfile(context, shop, bill.userId)
         val items = bill.parsedItems()
         val width = 760
-        val scale = 1.85f
+        val baseScale = 1.85f
+        val estimatedFullHeight = measureReceiptHeaderHeight(width.toFloat(), effectiveShop, baseScale) +
+            (items.size * 34f * baseScale) +
+            measureReceiptFooterHeight(bill, effectiveShop, baseScale) +
+            (28f * baseScale)
+        // Scale down gracefully for very long bills so low-RAM phones never OOM
+        val scale = if (estimatedFullHeight > MAX_RECEIPT_BITMAP_HEIGHT) {
+            (baseScale * (MAX_RECEIPT_BITMAP_HEIGHT / estimatedFullHeight)).coerceAtLeast(0.65f)
+        } else baseScale
         val dynamicHeight = ceil(
             measureReceiptHeaderHeight(width.toFloat(), effectiveShop, scale) +
                 (items.size * 34f * scale) +
                 measureReceiptFooterHeight(bill, effectiveShop, scale) +
                 (28f * scale)
-        ).toInt().coerceAtLeast(680)
-        val bmp = Bitmap.createBitmap(width, dynamicHeight, Bitmap.Config.ARGB_8888)
+        ).toInt().coerceIn(680, MAX_RECEIPT_BITMAP_HEIGHT)
+        val bmp = try {
+            Bitmap.createBitmap(width, dynamicHeight, Bitmap.Config.ARGB_8888)
+        } catch (_: OutOfMemoryError) {
+            return null
+        }
         val canvas = Canvas(bmp)
         canvas.drawColor(Color.WHITE)
         drawReceiptChunkToCanvas(
@@ -1108,7 +1255,11 @@ object BarcodeAndReceiptUtils {
             if (logoBitmap != null) {
                 val logoSize = 68f * scale
                 val logoRect = RectF(cx - logoSize / 2f, y, cx + logoSize / 2f, y + logoSize)
-                canvas.drawBitmap(logoBitmap, null, logoRect, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
+                try {
+                    canvas.drawBitmap(logoBitmap, null, logoRect, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
+                } finally {
+                    if (!logoBitmap.isRecycled) logoBitmap.recycle()
+                }
                 y += logoSize + 20f * scale
             } else {
                 y += 14f * scale

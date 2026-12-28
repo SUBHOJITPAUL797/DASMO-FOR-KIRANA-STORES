@@ -1,9 +1,12 @@
 package com.example.ui.scanner
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.AudioManager
 import android.media.ToneGenerator
+import android.net.Uri
+import android.provider.Settings
 import android.util.Log
 import android.view.ViewGroup
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -121,6 +124,7 @@ import com.google.mlkit.vision.barcode.BarcodeScanning
 import com.google.mlkit.vision.common.InputImage
 import kotlinx.coroutines.delay
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Full-screen Fast Scan-to-Sell POS Register.
@@ -180,10 +184,14 @@ fun BarcodeScannerSheet(
         }
     }
 
+    var permissionDeniedOnce by remember { mutableStateOf(false) }
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         hasCameraPermission = granted
+        if (!granted) {
+            permissionDeniedOnce = true
+        }
     }
 
     LaunchedEffect(Unit) {
@@ -280,17 +288,20 @@ fun BarcodeScannerSheet(
                                 shape = RoundedCornerShape(12.dp),
                                 color = if (multiScanEnabled) EmeraldGreenDeep else Color(0xFF1E293B),
                                 modifier = Modifier
+                                    .heightIn(min = 48.dp)
                                     .clip(RoundedCornerShape(12.dp))
                                     .clickable { onToggleMultiScan(!multiScanEnabled) }
                                     .testTag("toggle_multi_scan_chip")
                             ) {
-                                Text(
-                                    text = if (multiScanEnabled) "Multi ON" else "Single",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = Color.White,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
-                                )
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text(
+                                        text = if (multiScanEnabled) "Multi ON" else "Single",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = Color.White,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                                    )
+                                }
                             }
 
                             IconButton(
@@ -391,16 +402,41 @@ fun BarcodeScannerSheet(
                                     textAlign = TextAlign.Center
                                 )
                                 Spacer(Modifier.height(10.dp))
-                                Button(
-                                    onClick = { permissionLauncher.launch(Manifest.permission.CAMERA) },
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = SaffronOrange,
-                                        contentColor = Color.White
-                                    ),
-                                    shape = RoundedCornerShape(12.dp),
-                                    modifier = Modifier.testTag("grant_camera_permission_button")
-                                ) {
-                                    Text("Allow Camera")
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Button(
+                                        onClick = { permissionLauncher.launch(Manifest.permission.CAMERA) },
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = SaffronOrange,
+                                            contentColor = Color.White
+                                        ),
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("grant_camera_permission_button")
+                                    ) {
+                                        Text("Allow Camera")
+                                    }
+                                    if (permissionDeniedOnce) {
+                                        Button(
+                                            onClick = {
+                                                val intent = Intent(
+                                                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                                    Uri.fromParts("package", context.packageName, null)
+                                                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                runCatching { context.startActivity(intent) }
+                                            },
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = Color(0xFF334155),
+                                                contentColor = Color.White
+                                            ),
+                                            shape = RoundedCornerShape(12.dp),
+                                            modifier = Modifier
+                                                .heightIn(min = 48.dp)
+                                                .testTag("open_camera_settings_button")
+                                        ) {
+                                            Text("Open Settings")
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -430,14 +466,15 @@ fun BarcodeScannerSheet(
                             color = Color(0xCC0F172A),
                             modifier = Modifier
                                 .align(Alignment.BottomEnd)
-                                .padding(10.dp)
+                                .padding(8.dp)
+                                .heightIn(min = 48.dp)
                                 .clip(RoundedCornerShape(12.dp))
                                 .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(12.dp))
                                 .clickable { showManualInput = !showManualInput }
                                 .testTag("toggle_manual_barcode_button")
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
@@ -445,7 +482,7 @@ fun BarcodeScannerSheet(
                                     imageVector = Icons.Rounded.Keyboard,
                                     contentDescription = "Type barcode manually",
                                     tint = Color.White,
-                                    modifier = Modifier.size(15.dp)
+                                    modifier = Modifier.size(16.dp)
                                 )
                                 Text(
                                     text = if (showManualInput) "Hide Keypad" else "Type Code",
@@ -788,16 +825,19 @@ fun BarcodeScannerSheet(
                                 shape = RoundedCornerShape(12.dp),
                                 color = MaterialTheme.colorScheme.surfaceVariant,
                                 modifier = Modifier
+                                    .heightIn(min = 48.dp)
                                     .clip(RoundedCornerShape(12.dp))
                                     .clickable(onClick = onDismiss)
                             ) {
-                                Text(
-                                    text = "Catalog Grid",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
-                                )
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text(
+                                        text = "Catalog Grid",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                                    )
+                                }
                             }
                         }
                     }
@@ -977,11 +1017,15 @@ fun SingleBarcodeCaptureDialog(
         )
     }
     var torchEnabled by remember { mutableStateOf(false) }
+    var permissionDeniedOnce by remember { mutableStateOf(false) }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         hasCameraPermission = granted
+        if (!granted) {
+            permissionDeniedOnce = true
+        }
     }
 
     LaunchedEffect(Unit) {
@@ -1065,8 +1109,31 @@ fun SingleBarcodeCaptureDialog(
                                 textAlign = TextAlign.Center
                             )
                             Spacer(Modifier.height(10.dp))
-                            Button(onClick = { permissionLauncher.launch(Manifest.permission.CAMERA) }) {
-                                Text("Grant Camera Permission")
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(
+                                    onClick = { permissionLauncher.launch(Manifest.permission.CAMERA) },
+                                    modifier = Modifier.heightIn(min = 48.dp)
+                                ) {
+                                    Text("Allow Camera")
+                                }
+                                if (permissionDeniedOnce) {
+                                    Button(
+                                        onClick = {
+                                            val intent = Intent(
+                                                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                                Uri.fromParts("package", context.packageName, null)
+                                            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                            runCatching { context.startActivity(intent) }
+                                        },
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = Color(0xFF334155),
+                                            contentColor = Color.White
+                                        ),
+                                        modifier = Modifier.heightIn(min = 48.dp)
+                                    ) {
+                                        Text("Open Settings")
+                                    }
+                                }
                             }
                         }
                     }
@@ -1158,7 +1225,10 @@ private fun CameraBarcodePreview(
 
     val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
     val barcodeScanner = remember { BarcodeScanning.getClient() }
+    val isDisposed = remember { AtomicBoolean(false) }
     var boundCamera by remember { mutableStateOf<Camera?>(null) }
+    var boundCameraProvider by remember { mutableStateOf<ProcessCameraProvider?>(null) }
+    var cameraErrorMessage by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(torchEnabled, boundCamera) {
         runCatching {
@@ -1168,98 +1238,143 @@ private fun CameraBarcodePreview(
 
     DisposableEffect(Unit) {
         onDispose {
-            runCatching { barcodeScanner.close() }
+            isDisposed.set(true)
+            runCatching { boundCameraProvider?.unbindAll() }
             runCatching { analysisExecutor.shutdown() }
+            runCatching { barcodeScanner.close() }
         }
     }
 
-    AndroidView(
-        factory = { ctx ->
-            val previewView = PreviewView(ctx).apply {
-                layoutParams = ViewGroup.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.MATCH_PARENT
-                )
-                scaleType = PreviewView.ScaleType.FILL_CENTER
-            }
+    Box(modifier = Modifier.fillMaxSize()) {
+        AndroidView(
+            factory = { ctx ->
+                val previewView = PreviewView(ctx).apply {
+                    layoutParams = ViewGroup.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT
+                    )
+                    scaleType = PreviewView.ScaleType.FILL_CENTER
+                }
 
-            val cameraProviderFuture = ProcessCameraProvider.getInstance(ctx)
-            cameraProviderFuture.addListener(
-                {
-                    val cameraProvider = runCatching { cameraProviderFuture.get() }.getOrNull()
-                        ?: return@addListener
-                    val preview = Preview.Builder().build().also {
-                        it.surfaceProvider = previewView.surfaceProvider
-                    }
+                val cameraProviderFuture = ProcessCameraProvider.getInstance(ctx)
+                cameraProviderFuture.addListener(
+                    {
+                        if (isDisposed.get()) return@addListener
+                        val cameraProvider = runCatching { cameraProviderFuture.get() }
+                            .onFailure { err ->
+                                Log.e("BarcodeScanner", "Failed to get CameraProvider", err)
+                                cameraErrorMessage = "Camera unavailable right now. Use 'Type Code' below or retry."
+                            }
+                            .getOrNull() ?: return@addListener
 
-                    var lastScannedCode = ""
-                    var lastScannedAt = 0L
-
-                    val imageAnalysis = ImageAnalysis.Builder()
-                        .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-                        .build()
-
-                    imageAnalysis.setAnalyzer(analysisExecutor) { imageProxy ->
-                        val nowBeforeProcess = System.currentTimeMillis()
-                        if (latestIsPaused || nowBeforeProcess < latestResumeGraceUntilMs) {
-                            imageProxy.close()
-                            return@setAnalyzer
+                        boundCameraProvider = cameraProvider
+                        val preview = Preview.Builder().build().also {
+                            it.surfaceProvider = previewView.surfaceProvider
                         }
-                        val mediaImage = imageProxy.image
-                        if (mediaImage != null) {
-                            val inputImage = InputImage.fromMediaImage(
-                                mediaImage,
-                                imageProxy.imageInfo.rotationDegrees
-                            )
-                            barcodeScanner.process(inputImage)
-                                .addOnSuccessListener { barcodes ->
-                                    val now = System.currentTimeMillis()
-                                    if (latestIsPaused || now < latestResumeGraceUntilMs) return@addOnSuccessListener
-                                    val firstRaw = barcodes.firstOrNull { !it.rawValue.isNullOrBlank() }?.rawValue
-                                    if (!firstRaw.isNullOrBlank()) {
-                                        // Ultra-fast dual cooldown:
-                                        // - 380ms for a DIFFERENT barcode (rapid multi-item counter scanning)
-                                        // - 1350ms for the SAME barcode (prevents accidental double-beeps)
-                                        val cooldownMs = if (firstRaw == lastScannedCode) 1350L else 380L
-                                        if (now - lastScannedAt >= cooldownMs) {
-                                            lastScannedCode = firstRaw
-                                            lastScannedAt = now
-                                            ContextCompat.getMainExecutor(ctx).execute {
-                                                if (!latestIsPaused && System.currentTimeMillis() >= latestResumeGraceUntilMs) {
-                                                    latestOnBarcodeDetected(firstRaw)
+
+                        var lastScannedCode = ""
+                        var lastScannedAt = 0L
+
+                        val imageAnalysis = ImageAnalysis.Builder()
+                            .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                            .build()
+
+                        imageAnalysis.setAnalyzer(analysisExecutor) { imageProxy ->
+                            val nowBeforeProcess = System.currentTimeMillis()
+                            if (isDisposed.get() || latestIsPaused || nowBeforeProcess < latestResumeGraceUntilMs) {
+                                imageProxy.close()
+                                return@setAnalyzer
+                            }
+                            val mediaImage = imageProxy.image
+                            if (mediaImage != null) {
+                                val inputImage = InputImage.fromMediaImage(
+                                    mediaImage,
+                                    imageProxy.imageInfo.rotationDegrees
+                                )
+                                runCatching {
+                                    barcodeScanner.process(inputImage)
+                                        .addOnSuccessListener { barcodes ->
+                                            val now = System.currentTimeMillis()
+                                            if (isDisposed.get() || latestIsPaused || now < latestResumeGraceUntilMs) {
+                                                return@addOnSuccessListener
+                                            }
+                                            val firstRaw = barcodes.firstOrNull { !it.rawValue.isNullOrBlank() }?.rawValue
+                                            if (!firstRaw.isNullOrBlank()) {
+                                                // Ultra-fast dual cooldown:
+                                                // - 380ms for a DIFFERENT barcode (rapid multi-item counter scanning)
+                                                // - 1350ms for the SAME barcode (prevents accidental double-beeps)
+                                                val cooldownMs = if (firstRaw == lastScannedCode) 1350L else 380L
+                                                if (now - lastScannedAt >= cooldownMs) {
+                                                    lastScannedCode = firstRaw
+                                                    lastScannedAt = now
+                                                    ContextCompat.getMainExecutor(ctx).execute {
+                                                        if (!isDisposed.get() && !latestIsPaused && System.currentTimeMillis() >= latestResumeGraceUntilMs) {
+                                                            latestOnBarcodeDetected(firstRaw)
+                                                        }
+                                                    }
                                                 }
                                             }
                                         }
-                                    }
-                                }
-                                .addOnFailureListener { err ->
-                                    Log.w("BarcodeScanner", "Scan frame failed", err)
-                                }
-                                .addOnCompleteListener {
+                                        .addOnFailureListener { err ->
+                                            Log.w("BarcodeScanner", "Scan frame failed", err)
+                                        }
+                                        .addOnCompleteListener {
+                                            imageProxy.close()
+                                        }
+                                }.onFailure { err ->
+                                    Log.w("BarcodeScanner", "Skipped frame after scanner shutdown", err)
                                     imageProxy.close()
                                 }
-                        } else {
-                            imageProxy.close()
+                            } else {
+                                imageProxy.close()
+                            }
                         }
-                    }
 
-                    runCatching {
-                        cameraProvider.unbindAll()
-                        boundCamera = cameraProvider.bindToLifecycle(
-                            lifecycleOwner,
-                            CameraSelector.DEFAULT_BACK_CAMERA,
-                            preview,
-                            imageAnalysis
-                        )
-                    }.onFailure { err ->
-                        Log.e("BarcodeScanner", "Failed to bind CameraX", err)
-                    }
-                },
-                ContextCompat.getMainExecutor(ctx)
-            )
+                        runCatching {
+                            cameraProvider.unbindAll()
+                            boundCamera = cameraProvider.bindToLifecycle(
+                                lifecycleOwner,
+                                CameraSelector.DEFAULT_BACK_CAMERA,
+                                preview,
+                                imageAnalysis
+                            )
+                            cameraErrorMessage = null
+                        }.onFailure { err ->
+                            Log.e("BarcodeScanner", "Failed to bind CameraX", err)
+                            cameraErrorMessage = "Could not start camera. Close other camera apps or use 'Type Code'."
+                        }
+                    },
+                    ContextCompat.getMainExecutor(ctx)
+                )
 
-            previewView
-        },
-        modifier = Modifier.fillMaxSize()
-    )
+                previewView
+            },
+            modifier = Modifier.fillMaxSize()
+        )
+
+        cameraErrorMessage?.let { msg ->
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0xEE090D12))
+                    .padding(20.dp),
+                verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.QrCodeScanner,
+                    contentDescription = null,
+                    tint = Color(0xFFFBBF24),
+                    modifier = Modifier.size(34.dp)
+                )
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = msg,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Color.White,
+                    textAlign = TextAlign.Center
+                )
+            }
+        }
+    }
 }

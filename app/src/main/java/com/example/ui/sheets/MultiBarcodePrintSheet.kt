@@ -54,8 +54,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -82,6 +84,8 @@ fun MultiBarcodePrintSheet(
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var isSharingSheet by remember { mutableStateOf(false) }
     var search by remember { mutableStateOf("") }
     var showOnlyLoose by remember { mutableStateOf(initialProductId == null) }
     var sizeConfig by remember { mutableStateOf(StickerSizeConfig()) }
@@ -405,17 +409,24 @@ fun MultiBarcodePrintSheet(
             ) {
                 OutlinedButton(
                     onClick = {
-                        if (activeSelections.isNotEmpty()) {
-                            BarcodeAndReceiptUtils.shareMultiBarcodeSheetPreview(
-                                context = context,
-                                selections = activeSelections,
-                                shopName = shopName,
-                                sizeConfig = sizeConfig
-                            )
-                            onPrinted(activeSelections)
+                        if (activeSelections.isNotEmpty() && !isSharingSheet) {
+                            scope.launch {
+                                isSharingSheet = true
+                                try {
+                                    BarcodeAndReceiptUtils.shareMultiBarcodeSheetPreviewAsync(
+                                        context = context,
+                                        selections = activeSelections,
+                                        shopName = shopName,
+                                        sizeConfig = sizeConfig
+                                    )
+                                    onPrinted(activeSelections)
+                                } finally {
+                                    isSharingSheet = false
+                                }
+                            }
                         }
                     },
-                    enabled = totalStickers > 0,
+                    enabled = totalStickers > 0 && !isSharingSheet,
                     shape = RoundedCornerShape(14.dp),
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
                     modifier = Modifier
@@ -426,7 +437,7 @@ fun MultiBarcodePrintSheet(
                     Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        text = "Share Sheet",
+                        text = if (isSharingSheet) "Preparing..." else "Share Sheet",
                         maxLines = 1,
                         softWrap = false,
                         overflow = TextOverflow.Ellipsis

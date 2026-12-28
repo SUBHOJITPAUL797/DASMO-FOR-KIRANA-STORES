@@ -341,8 +341,13 @@ class PosViewModel(
         _negotiatedTotal.value = null
     }
 
+    fun restoreCart(items: List<CartItem>, negotiatedTotal: Double?) {
+        _cartItems.value = items
+        _negotiatedTotal.value = negotiatedTotal?.takeIf { it.isFinite() && it >= 0.0 }
+    }
+
     fun applyNegotiatedTotal(finalAmount: Double?) {
-        _negotiatedTotal.value = finalAmount?.takeIf { it >= 0.0 }
+        _negotiatedTotal.value = finalAmount?.takeIf { it.isFinite() && it >= 0.0 }
     }
 
     fun parkCurrentCart(customerLabel: String = "") {
@@ -439,6 +444,9 @@ class PosViewModel(
         viewModelScope.launch {
             val result = repository.settleUdhaarBill(currentUserId, bill, settledVia)
             result.onSuccess {
+                if (_lastCompletedBill.value?.id == bill.id) {
+                    _lastCompletedBill.value = _lastCompletedBill.value?.copy(paymentMethod = settledVia.name)
+                }
                 _events.emit("Khata #${bill.billNumber} settled via ${settledVia.label}!")
             }.onFailure { err ->
                 _events.emit(err.localizedMessage ?: "Failed to settle Udhaar bill")
@@ -481,9 +489,10 @@ class PosViewModel(
         paymentMethod: PaymentMethod
     ) {
         val summary = cartSummary.value
-        if (summary.lines.isEmpty()) return
+        if (_isBusy.value || summary.lines.isEmpty()) return
 
         viewModelScope.launch {
+            if (_isBusy.value) return@launch
             _isBusy.value = true
             val billNumber = repository.getNextBillNumber(currentUserId)
             val result = repository.finalizeBill(

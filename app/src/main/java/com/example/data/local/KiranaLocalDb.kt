@@ -106,6 +106,7 @@ data class LocalBillEntity(
 
         fun decodeLineItems(json: String): List<Map<String, Any?>> {
             if (json.isBlank()) return emptyList()
+            fun safeFinite(raw: Double): Double = if (raw.isFinite()) raw else 0.0
             return try {
                 val array = JSONArray(json)
                 buildList {
@@ -117,12 +118,12 @@ data class LocalBillEntity(
                                 "name" to obj.optString("name", "Item"),
                                 "unitType" to obj.optString("unitType", "PACK"),
                                 "quantityLabel" to obj.optString("quantityLabel", ""),
-                                "quantityUnits" to obj.optDouble("quantityUnits", 0.0),
-                                "unitPrice" to obj.optDouble("unitPrice", 0.0),
-                                "costPrice" to obj.optDouble("costPrice", 0.0),
-                                "originalLineTotal" to obj.optDouble("originalLineTotal", 0.0),
-                                "discountedLineTotal" to obj.optDouble("discountedLineTotal", 0.0),
-                                "lineProfit" to obj.optDouble("lineProfit", 0.0)
+                                "quantityUnits" to safeFinite(obj.optDouble("quantityUnits", 0.0)).coerceAtLeast(0.0),
+                                "unitPrice" to safeFinite(obj.optDouble("unitPrice", 0.0)).coerceAtLeast(0.0),
+                                "costPrice" to safeFinite(obj.optDouble("costPrice", 0.0)).coerceAtLeast(0.0),
+                                "originalLineTotal" to safeFinite(obj.optDouble("originalLineTotal", 0.0)).coerceAtLeast(0.0),
+                                "discountedLineTotal" to safeFinite(obj.optDouble("discountedLineTotal", 0.0)).coerceAtLeast(0.0),
+                                "lineProfit" to safeFinite(obj.optDouble("lineProfit", 0.0))
                             )
                         )
                     }
