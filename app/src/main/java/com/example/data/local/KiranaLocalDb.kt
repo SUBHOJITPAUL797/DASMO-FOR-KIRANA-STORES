@@ -380,13 +380,17 @@ interface KiranaDao {
     entities = [
         LocalProductEntity::class,
         LocalBillEntity::class,
-        LocalAuditLogEntity::class
+        LocalAuditLogEntity::class,
+        KhataCustomerEntity::class,
+        KhataTransactionEntity::class,
+        MoneyLedgerEntryEntity::class
     ],
-    version = 1,
+    version = 2,
     exportSchema = false
 )
 abstract class KiranaDatabase : RoomDatabase() {
     abstract fun kiranaDao(): KiranaDao
+    abstract fun hisabDao(): HisabDao
 
     companion object {
         @Volatile
@@ -398,7 +402,10 @@ abstract class KiranaDatabase : RoomDatabase() {
                     context.applicationContext,
                     KiranaDatabase::class.java,
                     "kiranaflow_local.db"
-                ).build().also { INSTANCE = it }
+                )
+                    .addMigrations(MIGRATION_1_2)
+                    .build()
+                    .also { INSTANCE = it }
             }
         }
     }

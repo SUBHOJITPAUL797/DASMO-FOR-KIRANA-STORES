@@ -97,6 +97,7 @@ fun CustomerKhataSheet(
     shopProfile: ShopProfile,
     onSettleAllCustomerBills: (CustomerKhataSummary, PaymentMethod) -> Unit,
     onSelectBill: (Bill) -> Unit,
+    onOpenFullHisab: (() -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
@@ -175,6 +176,30 @@ fun CustomerKhataSheet(
                         .testTag("close_khata_ledger_button")
                 ) {
                     Icon(Icons.Rounded.Close, contentDescription = "Close Khata Ledger")
+                }
+            }
+
+            if (onOpenFullHisab != null) {
+                OutlinedButton(
+                    onClick = onOpenFullHisab,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("open_full_hisab_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.AccountBalanceWallet,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "Open Full Hisab Profiles & Call Reminders",
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
 

@@ -4,6 +4,7 @@
     <string name="sign_in_google">Sign in with Google</string>
     <string name="nav_bill">Bill</string>
     <string name="nav_catalog">Catalog</string>
+    <string name="nav_hisab">Hisab</string>
     <string name="nav_orders">Bills</string>
     <string name="nav_profit">Profit</string>
     <string name="scan_barcode">Scan Barcode</string>

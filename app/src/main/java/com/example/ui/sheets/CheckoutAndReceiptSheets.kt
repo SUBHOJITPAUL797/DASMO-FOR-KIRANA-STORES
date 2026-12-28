@@ -102,7 +102,7 @@ fun CartCheckoutSheet(
     onApplyNegotiatedTotal: (Double?) -> Unit,
     onOpenSettings: () -> Unit,
     onOpenScanner: () -> Unit = {},
-    onCompleteBill: (customerName: String, paymentMethod: PaymentMethod) -> Unit,
+    onCompleteBill: (customerName: String, paymentMethod: PaymentMethod, cashReceived: Double, negotiatedTotalOverride: Double?) -> Unit,
     onDismiss: () -> Unit
 ) {
     var negotiateText by remember(negotiatedTotal) {
@@ -680,8 +680,9 @@ fun CartCheckoutSheet(
 
             Button(
                 onClick = {
-                    val typedNegotiated = negotiateText.toDoubleOrNull()
-                    if (typedNegotiated != null && typedNegotiated >= 0.0 && typedNegotiated != negotiatedTotal) {
+                    val typedNegotiated = negotiateText.toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0.0 }
+                    val effectiveNegotiated = typedNegotiated ?: negotiatedTotal
+                    if (typedNegotiated != null && typedNegotiated != negotiatedTotal) {
                         onApplyNegotiatedTotal(typedNegotiated)
                     }
                     val effectiveCustomer = if (paymentMethod == PaymentMethod.UDHAAR && customerName.isBlank()) {
@@ -689,7 +690,10 @@ fun CartCheckoutSheet(
                     } else {
                         customerName
                     }
-                    onCompleteBill(effectiveCustomer, paymentMethod)
+                    val tendered = if (paymentMethod == PaymentMethod.CASH) {
+                        cashReceivedText.toDoubleOrNull()?.takeIf { it.isFinite() && it > 0.0 } ?: 0.0
+                    } else 0.0
+                    onCompleteBill(effectiveCustomer, paymentMethod, tendered, effectiveNegotiated)
                 },
                 enabled = !isBusy && summary.lines.isNotEmpty(),
                 shape = RoundedCornerShape(16.dp),

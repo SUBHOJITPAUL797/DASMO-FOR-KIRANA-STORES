@@ -66,7 +66,8 @@ class KiranaRepository(
     private val db: FirebaseFirestore?,
     private val localDao: KiranaDao,
     private val context: Context? = null,
-    private val auth: FirebaseAuth? = runCatching { Firebase.auth }.getOrNull()
+    private val auth: FirebaseAuth? = runCatching { Firebase.auth }.getOrNull(),
+    private val hisabDao: com.example.data.local.HisabDao? = null
 ) {
     private fun requireUserId(fallbackUserId: String? = null): String =
         auth?.currentUser?.uid
@@ -1007,7 +1008,7 @@ class KiranaRepository(
             val nextParkedSeq = getLastParkedTicketSeqLocal(backupContext, uid)
 
             val root = org.json.JSONObject().apply {
-                put("schemaVersion", 2)
+                put("schemaVersion", 3)
                 put("exportedAtMillis", System.currentTimeMillis())
                 put("lastBillSeq", lastBillSeq)
                 put(
@@ -1120,6 +1121,9 @@ class KiranaRepository(
                         }
                     }
                 )
+            }
+            if (hisabDao != null) {
+                HisabBackupCodec.appendHisabToBackupJson(hisabDao, uid, root)
             }
             Result.success(root.toString(2))
         } catch (e: Exception) {
@@ -1268,6 +1272,11 @@ class KiranaRepository(
 
             localDao.restoreAllSnapshot(parsedProducts, parsedBills, parsedLogs)
             saveRefundedBillTombstones(restoreContext, uid, allRefundedIds)
+            val hisabRestoredCounts = if (hisabDao != null) {
+                HisabBackupCodec.restoreHisabFromBackupJson(hisabDao, uid, root, now)
+            } else {
+                Triple(0, 0, 0)
+            }
 
             // Restore shop profile when shopName is present (even if ownerName is blank)
             var restoredProfile: ShopProfile? = null
@@ -1363,6 +1372,10 @@ class KiranaRepository(
                 if (restoredProfile != null) add("shop profile")
                 if (logoRestored) add("logo")
                 if (!restoredParkedCarts.isNullOrEmpty()) add("${restoredParkedCarts.size} held bills")
+                val (hCust, hTx, hMoney) = hisabRestoredCounts
+                if (hCust > 0 || hTx > 0 || hMoney > 0) {
+                    add("$hCust khata profile(s), $hTx ledger & $hMoney cash/bank entries")
+                }
             }
             val notes = buildList {
                 if (skippedDuplicateBarcodes > 0) add("$skippedDuplicateBarcodes duplicate barcode(s) skipped")

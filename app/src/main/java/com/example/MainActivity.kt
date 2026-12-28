@@ -23,12 +23,16 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
 import androidx.compose.material.icons.automirrored.rounded.ReceiptLong
+import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.AutoGraph
 import androidx.compose.material.icons.outlined.Inventory2
 import androidx.compose.material.icons.outlined.PointOfSale
+import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.AutoGraph
 import androidx.compose.material.icons.rounded.Inventory2
 import androidx.compose.material.icons.rounded.PointOfSale
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -73,9 +77,19 @@ import com.example.data.model.LooseEntryMode
 import com.example.data.model.PaymentMethod
 import com.example.data.model.Product
 import com.example.data.model.UiState
+import com.example.data.model.KhataCustomer
+import com.example.data.model.MoneyFlowType
+import com.example.data.repository.HisabRepository
 import com.example.data.repository.KiranaRepository
 import com.example.ui.auth.AuthManager
 import com.example.ui.auth.AuthScreen
+import com.example.ui.hisab.AddDebtOrRecordSheet
+import com.example.ui.hisab.CollectPaymentSheet
+import com.example.ui.hisab.CustomerEditorSheet
+import com.example.ui.hisab.CustomerProfileSheet
+import com.example.ui.hisab.HisabScreen
+import com.example.ui.hisab.MoneyEntrySheet
+import com.example.ui.hisab.SetReminderSheet
 import com.example.ui.scanner.BarcodeScannerSheet
 import com.example.ui.scanner.QuickAddAndBillBarcodeSheet
 import com.example.ui.screens.BillsHistoryScreen
@@ -94,12 +108,14 @@ import com.example.ui.sheets.ProductEditorSheet
 import com.example.ui.sheets.ShopLogoStudioSheet
 import com.example.ui.sheets.ShopSettingsSheet
 import com.example.ui.theme.KiranaFlowTheme
+import com.example.ui.viewmodel.HisabViewModel
 import com.example.ui.viewmodel.PosViewModel
 import com.example.ui.viewmodel.ScanResolution
 import com.example.util.AppUpdateCheckState
 import com.example.util.AppUpdateDownloadState
 import com.example.util.BarcodeAndReceiptUtils
 import com.example.util.GitHubUpdateManager
+import com.example.util.KhataReminderScheduler
 import com.example.util.ShopLogoGenerator
 import com.google.firebase.auth.FirebaseAuth
 import kotlinx.coroutines.Dispatchers
@@ -110,6 +126,7 @@ import kotlinx.coroutines.withContext
 object Routes {
     const val BILL = "bill"
     const val CATALOG = "catalog"
+    const val HISAB = "hisab"
     const val ORDERS = "orders"
     const val PROFIT = "profit"
 }
@@ -125,27 +142,46 @@ private data class NavTab(
 private val navTabs = listOf(
     NavTab(Routes.BILL, R.string.nav_bill, Icons.Rounded.PointOfSale, Icons.Outlined.PointOfSale, "nav_bill"),
     NavTab(Routes.CATALOG, R.string.nav_catalog, Icons.Rounded.Inventory2, Icons.Outlined.Inventory2, "nav_catalog"),
+    NavTab(Routes.HISAB, R.string.nav_hisab, Icons.Rounded.AccountBalanceWallet, Icons.Outlined.AccountBalanceWallet, "nav_hisab"),
     NavTab(Routes.ORDERS, R.string.nav_orders, Icons.AutoMirrored.Rounded.ReceiptLong, Icons.AutoMirrored.Outlined.ReceiptLong, "nav_orders"),
     NavTab(Routes.PROFIT, R.string.nav_profit, Icons.Rounded.AutoGraph, Icons.Outlined.AutoGraph, "nav_profit")
 )
 
 class MainActivity : ComponentActivity() {
+    private var openCustomerIdState = mutableStateOf<String?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        openCustomerIdState.value = intent?.getStringExtra(KhataReminderScheduler.EXTRA_OPEN_CUSTOMER_ID)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
         )
         setContent {
             KiranaFlowTheme {
-                AppContent()
+                AppContent(
+                    deepLinkCustomerId = openCustomerIdState.value,
+                    onDeepLinkConsumed = { openCustomerIdState.value = null }
+                )
             }
+        }
+    }
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val cid = intent.getStringExtra(KhataReminderScheduler.EXTRA_OPEN_CUSTOMER_ID)
+        if (!cid.isNullOrBlank()) {
+            openCustomerIdState.value = cid
         }
     }
 }
 
 @Composable
-fun AppContent() {
+fun AppContent(
+    deepLinkCustomerId: String? = null,
+    onDeepLinkConsumed: () -> Unit = {}
+) {
     val authInstance = remember { AuthManager.safeAuth() }
     var currentUser by remember { mutableStateOf(authInstance?.currentUser) }
     var localOfflineUserId by remember { mutableStateOf<String?>(null) }
@@ -174,6 +210,8 @@ fun AppContent() {
             MainPosShell(
                 currentUserId = activeUserId,
                 displayName = user?.displayName ?: "Shopkeeper",
+                deepLinkCustomerId = deepLinkCustomerId,
+                onDeepLinkConsumed = onDeepLinkConsumed,
                 onSignedOut = { localOfflineUserId = null }
             )
         }
@@ -184,11 +222,18 @@ fun AppContent() {
 private fun MainPosShell(
     currentUserId: String,
     displayName: String?,
+    deepLinkCustomerId: String? = null,
+    onDeepLinkConsumed: () -> Unit = {},
     onSignedOut: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
+
+    val hisabRepository = remember(context) {
+        val hisabDao = KiranaDatabase.getInstance(context).hisabDao()
+        HisabRepository(hisabDao = hisabDao, context = context.applicationContext)
+    }
 
     val viewModel: PosViewModel = viewModel(
         key = currentUserId,
@@ -198,16 +243,33 @@ private fun MainPosShell(
                     "APPLICATION_KEY missing from CreationExtras"
                 }
                 val db = KiranaRepository.createConfiguredFirestore(app)
-                val localDao = KiranaDatabase.getInstance(app).kiranaDao()
+                val roomDb = KiranaDatabase.getInstance(app)
+                val localDao = roomDb.kiranaDao()
+                val hRepo = HisabRepository(roomDb.hisabDao(), app.applicationContext)
                 PosViewModel(
                     repository = KiranaRepository(
                         db = db,
                         localDao = localDao,
-                        context = app.applicationContext
+                        context = app.applicationContext,
+                        hisabDao = roomDb.hisabDao()
                     ),
                     currentUserId = currentUserId,
                     initialDisplayName = displayName,
-                    appContext = app.applicationContext
+                    appContext = app.applicationContext,
+                    hisabRepository = hRepo
+                )
+            }
+        }
+    )
+
+    val hisabViewModel: HisabViewModel = viewModel(
+        key = "hisab_$currentUserId",
+        factory = viewModelFactory {
+            initializer {
+                HisabViewModel(
+                    repository = hisabRepository,
+                    currentUserId = currentUserId,
+                    billsFlow = viewModel.billsState
                 )
             }
         }
@@ -225,9 +287,24 @@ private fun MainPosShell(
     val lastCompletedBill by viewModel.lastCompletedBill.collectAsStateWithLifecycle()
     val showOfflineMigrationPrompt by viewModel.showOfflineMigrationPrompt.collectAsStateWithLifecycle()
 
+    val hisabCustomerSummaries by hisabViewModel.customerSummaries.collectAsStateWithLifecycle()
+    val hisabMoneyEntries by hisabViewModel.moneyEntries.collectAsStateWithLifecycle()
+    val hisabBalances by hisabViewModel.accountBalances.collectAsStateWithLifecycle()
+    val hisabSelectedPeriod by hisabViewModel.selectedPeriod.collectAsStateWithLifecycle()
+    val hisabPeriodReport by hisabViewModel.periodReport.collectAsStateWithLifecycle()
+    val hisabTodayReport by hisabViewModel.todayReport.collectAsStateWithLifecycle()
+    val hisabMonthReport by hisabViewModel.monthReport.collectAsStateWithLifecycle()
+    val hisabSmartAnswer by hisabViewModel.smartAnswer.collectAsStateWithLifecycle()
+    val dueReminderBadgeCount = hisabBalances.overdueRemindersCount + hisabBalances.dueTodayRemindersCount
+
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(viewModel) {
         viewModel.events.collect { message ->
+            snackbarHostState.showSnackbar(message)
+        }
+    }
+    LaunchedEffect(hisabViewModel) {
+        hisabViewModel.events.collect { message ->
             snackbarHostState.showSnackbar(message)
         }
     }
@@ -254,6 +331,16 @@ private fun MainPosShell(
     var showUpdateCenterSheet by remember { mutableStateOf(false) }
     var showKhataLedgerSheet by remember { mutableStateOf(false) }
     var showWipeConfirmDialog by remember { mutableStateOf(false) }
+
+    // Hisab Khata sheet states
+    var showCustomerEditorSheet by remember { mutableStateOf(false) }
+    var editingCustomer by remember { mutableStateOf<KhataCustomer?>(null) }
+    var activeProfileCustomerId by remember { mutableStateOf<String?>(null) }
+    var debtTargetCustomerId by remember { mutableStateOf<String?>(null) }
+    var debtTargetIsHistorical by remember { mutableStateOf(false) }
+    var collectTargetCustomerId by remember { mutableStateOf<String?>(null) }
+    var reminderTargetCustomerId by remember { mutableStateOf<String?>(null) }
+    var moneyEntryFlowType by remember { mutableStateOf<MoneyFlowType?>(null) }
 
     var autoCheckUpdates by remember {
         mutableStateOf(GitHubUpdateManager.isAutoCheckEnabled(context))
@@ -332,14 +419,40 @@ private fun MainPosShell(
             viewModel.importBackupFromUri(
                 context = context,
                 sourceUri = uri,
-                onBackupRestored = { logoRevision++ }
+                onBackupRestored = {
+                    logoRevision++
+                    hisabViewModel.rescheduleReminders()
+                }
             )
         }
+    }
+
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, hisabViewModel) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                hisabViewModel.refreshNow()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route ?: Routes.BILL
+
+    LaunchedEffect(deepLinkCustomerId) {
+        if (!deepLinkCustomerId.isNullOrBlank()) {
+            navController.navigate(Routes.HISAB) {
+                popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+                launchSingleTop = true
+                restoreState = true
+            }
+            activeProfileCustomerId = deepLinkCustomerId
+            onDeepLinkConsumed()
+        }
+    }
 
     val rawProfile = (profileState as? UiState.Success)?.data
     val shopProfile = remember(rawProfile, currentUserId) {
@@ -379,10 +492,19 @@ private fun MainPosShell(
                                     }
                                 },
                                 icon = {
-                                    Icon(
-                                        imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                        contentDescription = stringResource(tab.labelRes)
-                                    )
+                                    if (tab.route == Routes.HISAB && dueReminderBadgeCount > 0) {
+                                        BadgedBox(badge = { Badge { Text("$dueReminderBadgeCount") } }) {
+                                            Icon(
+                                                imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                                contentDescription = stringResource(tab.labelRes)
+                                            )
+                                        }
+                                    } else {
+                                        Icon(
+                                            imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                            contentDescription = stringResource(tab.labelRes)
+                                        )
+                                    }
                                 },
                                 label = { Text(stringResource(tab.labelRes)) },
                                 colors = NavigationBarItemDefaults.colors(
@@ -421,10 +543,19 @@ private fun MainPosShell(
                                     }
                                 },
                                 icon = {
-                                    Icon(
-                                        imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                        contentDescription = stringResource(tab.labelRes)
-                                    )
+                                    if (tab.route == Routes.HISAB && dueReminderBadgeCount > 0) {
+                                        BadgedBox(badge = { Badge { Text("$dueReminderBadgeCount") } }) {
+                                            Icon(
+                                                imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                                contentDescription = stringResource(tab.labelRes)
+                                            )
+                                        }
+                                    } else {
+                                        Icon(
+                                            imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                            contentDescription = stringResource(tab.labelRes)
+                                        )
+                                    }
                                 },
                                 label = { Text(stringResource(tab.labelRes)) },
                                 colors = NavigationRailItemDefaults.colors(
@@ -534,6 +665,34 @@ private fun MainPosShell(
                                     }
                                 },
                                 onLoadStarterCatalog = { viewModel.seedStarterCatalog() }
+                            )
+                        }
+                        composable(Routes.HISAB) {
+                            HisabScreen(
+                                shopProfile = shopProfile,
+                                balances = hisabBalances,
+                                customerSummaries = hisabCustomerSummaries,
+                                moneyEntries = hisabMoneyEntries,
+                                selectedPeriod = hisabSelectedPeriod,
+                                periodReport = hisabPeriodReport,
+                                todayReport = hisabTodayReport,
+                                monthReport = hisabMonthReport,
+                                smartAnswer = hisabSmartAnswer,
+                                onSelectPeriod = { hisabViewModel.selectPeriod(it) },
+                                onAskQuestion = { hisabViewModel.askQuestion(it) },
+                                onOpenNewCustomer = {
+                                    editingCustomer = null
+                                    showCustomerEditorSheet = true
+                                },
+                                onOpenCustomerProfile = { activeProfileCustomerId = it.customer.id },
+                                onQuickAddDebt = {
+                                    debtTargetCustomerId = it.customer.id
+                                    debtTargetIsHistorical = false
+                                },
+                                onQuickCollect = { collectTargetCustomerId = it.customer.id },
+                                onQuickReminder = { reminderTargetCustomerId = it.customer.id },
+                                onOpenMoneyEntry = { moneyEntryFlowType = it },
+                                onDeleteMoneyEntry = { hisabViewModel.deleteMoneyEntry(it.id) }
                             )
                         }
                         composable(Routes.ORDERS) {
@@ -759,9 +918,9 @@ private fun MainPosShell(
                 showCheckoutSheet = false
                 showScanner = true
             },
-            onCompleteBill = { customerName, paymentMethod ->
+            onCompleteBill = { customerName, paymentMethod, cashReceived, negotiatedOverride ->
                 showCheckoutSheet = false
-                viewModel.completeCheckout(customerName, paymentMethod)
+                viewModel.completeCheckout(customerName, paymentMethod, cashReceived, negotiatedOverride)
             },
             onDismiss = { showCheckoutSheet = false }
         )
@@ -803,6 +962,14 @@ private fun MainPosShell(
             },
             onSelectBill = { bill ->
                 selectedReceiptBill = bill
+            },
+            onOpenFullHisab = {
+                showKhataLedgerSheet = false
+                navController.navigate(Routes.HISAB) {
+                    popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+                    launchSingleTop = true
+                    restoreState = true
+                }
             },
             onDismiss = { showKhataLedgerSheet = false }
         )
@@ -1000,6 +1167,7 @@ private fun MainPosShell(
                     credentialManager = credentialManager,
                     scope = scope,
                     onBeforeSignOut = {
+                        hisabRepository.clearAllForUser(currentUserId)
                         KiranaRepository.clearLocalDeviceData(
                             context = context,
                             localDao = KiranaDatabase.getInstance(context).kiranaDao(),
@@ -1011,6 +1179,155 @@ private fun MainPosShell(
                 )
             },
             onDismiss = { showWipeConfirmDialog = false }
+        )
+    }
+
+    // Hisab Khata Modal Sheets
+    if (showCustomerEditorSheet) {
+        CustomerEditorSheet(
+            existingCustomer = editingCustomer,
+            onSave = { name, phone, address, notes, oldDebt, oldReason ->
+                hisabViewModel.saveCustomer(
+                    existingId = editingCustomer?.id,
+                    name = name,
+                    phone = phone,
+                    address = address,
+                    notes = notes,
+                    openingOldDebt = oldDebt,
+                    openingDebtReason = oldReason,
+                    onSaved = {
+                        showCustomerEditorSheet = false
+                        editingCustomer = null
+                    }
+                )
+            },
+            onDismiss = {
+                showCustomerEditorSheet = false
+                editingCustomer = null
+            }
+        )
+    }
+
+    activeProfileCustomerId?.let { cid ->
+        val summary = hisabCustomerSummaries.firstOrNull { it.customer.id == cid }
+        if (summary != null) {
+            CustomerProfileSheet(
+                summary = summary,
+                shopProfile = shopProfile,
+                onEditCustomer = {
+                    editingCustomer = summary.customer
+                    showCustomerEditorSheet = true
+                },
+                onDeleteCustomer = {
+                    hisabViewModel.deleteCustomer(summary.customer) {
+                        activeProfileCustomerId = null
+                    }
+                },
+                onAddDebt = { isHistorical ->
+                    debtTargetCustomerId = summary.customer.id
+                    debtTargetIsHistorical = isHistorical
+                },
+                onCollectPayment = {
+                    collectTargetCustomerId = summary.customer.id
+                },
+                onSetReminder = {
+                    reminderTargetCustomerId = summary.customer.id
+                },
+                onDeleteTransaction = { tx ->
+                    hisabViewModel.deleteKhataTransaction(tx.id)
+                },
+                onDismiss = { activeProfileCustomerId = null }
+            )
+        }
+    }
+
+    debtTargetCustomerId?.let { cid ->
+        val summary = hisabCustomerSummaries.firstOrNull { it.customer.id == cid }
+        if (summary != null) {
+            AddDebtOrRecordSheet(
+                customer = summary.customer,
+                initialIsHistorical = debtTargetIsHistorical,
+                onSave = { amount, isHistorical, reason, category, notes, occurredAt, deductAccount, reminderMillis ->
+                    hisabViewModel.addCustomerDebt(
+                        customerId = summary.customer.id,
+                        amount = amount,
+                        isHistoricalRecord = isHistorical,
+                        reason = reason,
+                        serviceCategory = category,
+                        notes = notes,
+                        occurredAtMillis = occurredAt,
+                        deductFromAccount = deductAccount,
+                        reminderMillis = reminderMillis,
+                        currentBalanceBefore = summary.currentBalance,
+                        onSaved = { debtTargetCustomerId = null }
+                    )
+                },
+                onDismiss = { debtTargetCustomerId = null }
+            )
+        }
+    }
+
+    collectTargetCustomerId?.let { cid ->
+        val summary = hisabCustomerSummaries.firstOrNull { it.customer.id == cid }
+        if (summary != null) {
+            CollectPaymentSheet(
+                customer = summary.customer,
+                currentBalance = summary.currentBalance,
+                onCollect = { amount, account, notes, occurredAt, clearReminder ->
+                    hisabViewModel.collectCustomerPayment(
+                        customerId = summary.customer.id,
+                        amount = amount,
+                        account = account,
+                        notes = notes,
+                        occurredAtMillis = occurredAt,
+                        clearReminderIfSettled = clearReminder,
+                        currentBalanceBefore = summary.currentBalance,
+                        onSaved = { collectTargetCustomerId = null }
+                    )
+                },
+                onDismiss = { collectTargetCustomerId = null }
+            )
+        }
+    }
+
+    reminderTargetCustomerId?.let { cid ->
+        val summary = hisabCustomerSummaries.firstOrNull { it.customer.id == cid }
+        if (summary != null) {
+            SetReminderSheet(
+                customer = summary.customer,
+                currentBalance = summary.currentBalance,
+                onSaveReminder = { reminderMillis, note ->
+                    hisabViewModel.setCustomerReminder(
+                        customer = summary.customer,
+                        reminderMillis = reminderMillis,
+                        note = note,
+                        currentAmountDue = summary.currentBalance.coerceAtLeast(0.0)
+                    )
+                    reminderTargetCustomerId = null
+                },
+                onDismiss = { reminderTargetCustomerId = null }
+            )
+        }
+    }
+
+    moneyEntryFlowType?.let { initialType ->
+        MoneyEntrySheet(
+            initialFlowType = initialType,
+            onSave = { flowType, account, targetAccount, amount, tendered, change, title, notes, occurredAt ->
+                hisabViewModel.recordMoneyEntry(
+                    flowType = flowType,
+                    account = account,
+                    targetAccount = targetAccount,
+                    amount = amount,
+                    cashTendered = tendered,
+                    changeReturned = change,
+                    title = title,
+                    notes = notes,
+                    occurredAtMillis = occurredAt,
+                    onSaved = { moneyEntryFlowType = null }
+                )
+            },
+            onDismiss = { moneyEntryFlowType = null }
         )
     }
 }

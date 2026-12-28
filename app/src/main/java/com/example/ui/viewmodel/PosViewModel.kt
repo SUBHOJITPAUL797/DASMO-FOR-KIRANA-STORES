@@ -16,6 +16,7 @@ import com.example.data.model.ProductUnitType
 import com.example.data.model.ShopProfile
 import com.example.data.model.StickerPrintSelection
 import com.example.data.model.UiState
+import com.example.data.repository.HisabRepository
 import com.example.data.repository.KiranaRepository
 import com.example.util.BarcodeAndReceiptUtils
 import com.google.firebase.firestore.FirebaseFirestoreException
@@ -49,7 +50,8 @@ class PosViewModel(
     private val repository: KiranaRepository,
     private val currentUserId: String,
     private val initialDisplayName: String?,
-    private val appContext: android.content.Context? = null
+    private val appContext: android.content.Context? = null,
+    private val hisabRepository: HisabRepository? = null
 ) : ViewModel() {
 
     private val _localProfileOverride = MutableStateFlow<ShopProfile?>(null)
@@ -167,6 +169,7 @@ class PosViewModel(
             _isBusy.value = false
             _showOfflineMigrationPrompt.value = false
             res.onSuccess { msg ->
+                hisabRepository?.migrateOfflineToUser(KiranaRepository.OFFLINE_LOCAL_USER_ID, currentUserId)
                 _parkedCarts.value = KiranaRepository.loadParkedCartsLocal(appContext, currentUserId)
                 _localProfileOverride.value = KiranaRepository.loadLocalProfile(
                     appContext,
@@ -444,6 +447,7 @@ class PosViewModel(
         viewModelScope.launch {
             val result = repository.settleUdhaarBill(currentUserId, bill, settledVia)
             result.onSuccess {
+                hisabRepository?.recordUdhaarBillSettledSync(currentUserId, bill, settledVia)
                 if (_lastCompletedBill.value?.id == bill.id) {
                     _lastCompletedBill.value = _lastCompletedBill.value?.copy(paymentMethod = settledVia.name)
                 }
@@ -460,6 +464,9 @@ class PosViewModel(
             val result = repository.settleCustomerUdhaarBills(currentUserId, customerName, bills, settledVia)
             _isBusy.value = false
             result.onSuccess { count ->
+                bills.forEach { bill ->
+                    hisabRepository?.recordUdhaarBillSettledSync(currentUserId, bill, settledVia)
+                }
                 _events.emit("Settled $count due bill${if (count == 1) "" else "s"} for $customerName via ${settledVia.label}!")
             }.onFailure { err ->
                 _events.emit(err.localizedMessage ?: "Failed to settle customer Khata")
@@ -473,6 +480,7 @@ class PosViewModel(
             val result = repository.refundBill(currentUserId, bill)
             _isBusy.value = false
             result.onSuccess {
+                hisabRepository?.removeSyncedBillRecords(currentUserId, bill.id)
                 if (_lastCompletedBill.value?.id == bill.id) {
                     _lastCompletedBill.value = null
                 }
@@ -486,9 +494,18 @@ class PosViewModel(
 
     fun completeCheckout(
         customerName: String,
-        paymentMethod: PaymentMethod
+        paymentMethod: PaymentMethod,
+        cashReceived: Double = 0.0,
+        negotiatedTotalOverride: Double? = null
     ) {
-        val summary = cartSummary.value
+        val currentItems = _cartItems.value
+        val effectiveNegotiated = negotiatedTotalOverride?.takeIf { it.isFinite() && it >= 0.0 }
+            ?: _negotiatedTotal.value
+        val summary = if (currentItems.isNotEmpty()) {
+            KiranaRepository.computeCartSummary(currentItems, effectiveNegotiated)
+        } else {
+            cartSummary.value
+        }
         if (_isBusy.value || summary.lines.isEmpty()) return
 
         viewModelScope.launch {
@@ -504,6 +521,7 @@ class PosViewModel(
             )
             _isBusy.value = false
             result.onSuccess { bill ->
+                hisabRepository?.recordPosBillSync(currentUserId, bill, cashReceived)
                 clearCart()
                 _lastCompletedBill.value = bill
                 _events.emit("Bill #${bill.billNumber} saved locally!")
