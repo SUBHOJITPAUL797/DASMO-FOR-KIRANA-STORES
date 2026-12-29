@@ -133,10 +133,22 @@ object HisabAnalyticsEngine {
         var drawer = 0.0
         var bank = 0.0
         val todayStart = startOfDayMillis(nowMillis)
+        val todayEnd = endOfDayMillis(nowMillis)
         var todayChange = 0.0
         var todayManualEarning = 0.0
+        var todayAepsGiven = 0.0
+        var todayAepsCount = 0
+        var todayAepsCommission = 0.0
+        var todayDrawerSpent = 0.0
+        var latestOpeningEntry: MoneyLedgerEntry? = null
 
         for (entry in moneyEntries) {
+            val isToday = entry.occurredAtMillis in todayStart..todayEnd
+            if (isToday && entry.notes.contains(DAY_OPEN_TAG_PREFIX)) {
+                if (latestOpeningEntry == null || entry.occurredAtMillis >= latestOpeningEntry.occurredAtMillis) {
+                    latestOpeningEntry = entry
+                }
+            }
             when (entry.flowType) {
                 MoneyFlowType.SALE_EARNING -> {
                     // For cash sales with change (e.g. customer gives ₹500 for ₹300 bill and gets ₹200 back),
@@ -152,6 +164,9 @@ object HisabAnalyticsEngine {
                         todayChange += entry.changeReturned
                         if (entry.billId.isNullOrBlank() && entry.countsAsEarning) {
                             todayManualEarning += entry.amount
+                            if (entry.id.startsWith(AEPS_FEE_ID_PREFIX)) {
+                                todayAepsCommission += entry.amount
+                            }
                         }
                     }
                 }
@@ -165,7 +180,14 @@ object HisabAnalyticsEngine {
                 MoneyFlowType.BANK_WITHDRAWAL,
                 MoneyFlowType.DEBT_GIVEN,
                 MoneyFlowType.EXPENSE -> {
-                    if (entry.account == LedgerAccount.DRAWER) drawer -= entry.amount else bank -= entry.amount
+                    if (entry.account == LedgerAccount.DRAWER) {
+                        drawer -= entry.amount
+                        if (isToday && !entry.notes.contains(DAY_OPEN_TAG_PREFIX)) {
+                            todayDrawerSpent += entry.amount
+                        }
+                    } else {
+                        bank -= entry.amount
+                    }
                 }
                 MoneyFlowType.TRANSFER -> {
                     if (entry.account == LedgerAccount.DRAWER) drawer -= entry.amount else bank -= entry.amount
@@ -176,6 +198,16 @@ object HisabAnalyticsEngine {
                     }
                     if (dest == LedgerAccount.DRAWER) drawer += entry.amount else bank += entry.amount
                 }
+                MoneyFlowType.AEPS_WITHDRAWAL -> {
+                    // Customer withdraws cash from their bank via AEPS:
+                    // Drawer gives cash out to customer (-amount), Online/Bank/AEPS receives credit (+amount).
+                    drawer -= entry.amount
+                    bank += entry.amount
+                    if (isToday) {
+                        todayAepsGiven += entry.amount
+                        todayAepsCount += 1
+                    }
+                }
                 MoneyFlowType.NOTE_EXCHANGE -> {
                     if (entry.occurredAtMillis >= todayStart) {
                         todayChange += entry.changeReturned
@@ -183,6 +215,8 @@ object HisabAnalyticsEngine {
                 }
             }
         }
+
+        val parsedOpening = latestOpeningEntry?.let { parseDayOpenSnapshot(it.notes) }
 
         val todayPosEarning = bills
             .filter { (it.createdAt?.toDate()?.time ?: 0L) >= todayStart }
@@ -200,6 +234,13 @@ object HisabAnalyticsEngine {
             totalRecoveredAllTime = totalRecovered,
             todayEarning = roundTwo(todayPosEarning + todayManualEarning),
             todayChangeReturned = roundTwo(todayChange),
+            todayAepsGiven = roundTwo(todayAepsGiven),
+            todayAepsCount = todayAepsCount,
+            todayAepsCommission = roundTwo(todayAepsCommission),
+            todayDrawerSpent = roundTwo(todayDrawerSpent),
+            todayOpeningDrawer = parsedOpening?.first?.let { roundTwo(it) },
+            todayOpeningBank = parsedOpening?.second?.let { roundTwo(it) },
+            hasTodayOpeningSnapshot = parsedOpening != null,
             overdueRemindersCount = overdueCount,
             dueTodayRemindersCount = dueTodayCount
         )
@@ -243,13 +284,22 @@ object HisabAnalyticsEngine {
             periodMoney.filter {
                 (it.account == LedgerAccount.BANK &&
                     (it.flowType == MoneyFlowType.BANK_DEPOSIT || it.flowType == MoneyFlowType.OPENING_BALANCE)) ||
-                    (it.flowType == MoneyFlowType.TRANSFER && it.targetAccount == LedgerAccount.BANK)
+                    (it.flowType == MoneyFlowType.TRANSFER && it.targetAccount == LedgerAccount.BANK) ||
+                    it.flowType == MoneyFlowType.AEPS_WITHDRAWAL
             }.sumOf { it.amount }
         )
         val bankOut = roundTwo(
             periodMoney.filter {
                 (it.account == LedgerAccount.BANK && it.flowType == MoneyFlowType.BANK_WITHDRAWAL) ||
                     (it.flowType == MoneyFlowType.TRANSFER && it.account == LedgerAccount.BANK)
+            }.sumOf { it.amount }
+        )
+
+        val aepsEntries = periodMoney.filter { it.flowType == MoneyFlowType.AEPS_WITHDRAWAL }
+        val aepsTotal = roundTwo(aepsEntries.sumOf { it.amount })
+        val aepsCommission = roundTwo(
+            periodMoney.filter {
+                it.id.startsWith(AEPS_FEE_ID_PREFIX) && it.flowType == MoneyFlowType.SALE_EARNING
             }.sumOf { it.amount }
         )
 
@@ -279,8 +329,127 @@ object HisabAnalyticsEngine {
             bankWithdrawals = bankOut,
             changeTransactionsCount = changeEntries.size,
             totalChangeReturned = totalChange,
+            aepsWithdrawalTotal = aepsTotal,
+            aepsCount = aepsEntries.size,
+            aepsCommission = aepsCommission,
             netProfitAfterExpenses = netProfitAfterExpenses
         )
+    }
+
+    private fun computeRangeReport(
+        label: String,
+        shortLabel: String,
+        startMillis: Long,
+        endMillis: Long,
+        bills: List<Bill>,
+        moneyEntries: List<MoneyLedgerEntry>,
+        khataTransactions: List<KhataTransaction>
+    ): PeriodReport {
+        val periodBills = bills.filter {
+            val t = it.createdAt?.toDate()?.time ?: 0L
+            t in startMillis..endMillis
+        }
+        val periodMoney = moneyEntries.filter { it.occurredAtMillis in startMillis..endMillis }
+        val periodTx = khataTransactions.filter { it.occurredAtMillis in startMillis..endMillis }
+
+        val posSales = roundTwo(periodBills.sumOf { it.finalTotal })
+        val posProfit = roundTwo(periodBills.sumOf { it.netProfit })
+        val directServiceEntries = periodMoney.filter {
+            it.flowType == MoneyFlowType.SALE_EARNING && it.billId.isNullOrBlank() && it.countsAsEarning
+        }
+        val directEarnings = roundTwo(directServiceEntries.sumOf { it.amount })
+        val expenses = roundTwo(periodMoney.filter { it.flowType == MoneyFlowType.EXPENSE }.sumOf { it.amount })
+        val cashIn = roundTwo(
+            periodMoney.filter {
+                it.account == LedgerAccount.DRAWER &&
+                    (it.flowType == MoneyFlowType.DRAWER_DEPOSIT || it.flowType == MoneyFlowType.OPENING_BALANCE)
+            }.sumOf { it.amount }
+        )
+        val cashOut = roundTwo(
+            periodMoney.filter {
+                it.account == LedgerAccount.DRAWER && it.flowType == MoneyFlowType.DRAWER_WITHDRAWAL
+            }.sumOf { it.amount }
+        )
+        val bankIn = roundTwo(
+            periodMoney.filter {
+                (it.account == LedgerAccount.BANK &&
+                    (it.flowType == MoneyFlowType.BANK_DEPOSIT || it.flowType == MoneyFlowType.OPENING_BALANCE)) ||
+                    (it.flowType == MoneyFlowType.TRANSFER && it.targetAccount == LedgerAccount.BANK) ||
+                    it.flowType == MoneyFlowType.AEPS_WITHDRAWAL
+            }.sumOf { it.amount }
+        )
+        val bankOut = roundTwo(
+            periodMoney.filter {
+                (it.account == LedgerAccount.BANK && it.flowType == MoneyFlowType.BANK_WITHDRAWAL) ||
+                    (it.flowType == MoneyFlowType.TRANSFER && it.account == LedgerAccount.BANK)
+            }.sumOf { it.amount }
+        )
+        val aepsEntries = periodMoney.filter { it.flowType == MoneyFlowType.AEPS_WITHDRAWAL }
+        val aepsTotal = roundTwo(aepsEntries.sumOf { it.amount })
+        val aepsCommission = roundTwo(
+            periodMoney.filter {
+                it.id.startsWith(AEPS_FEE_ID_PREFIX) && it.flowType == MoneyFlowType.SALE_EARNING
+            }.sumOf { it.amount }
+        )
+        val changeEntries = periodMoney.filter { it.changeReturned > 0.01 }
+        val totalChange = roundTwo(changeEntries.sumOf { it.changeReturned })
+        val debtGiven = roundTwo(periodTx.filter { it.type.isDebt }.sumOf { it.amount })
+        val debtRecovered = roundTwo(periodTx.filter { !it.type.isDebt }.sumOf { it.amount })
+
+        return PeriodReport(
+            period = EarningsPeriod.TODAY,
+            totalEarnings = roundTwo(posSales + directEarnings),
+            posSalesRevenue = posSales,
+            posBillsCount = periodBills.size,
+            posNetProfit = posProfit,
+            directServiceEarnings = directEarnings,
+            directServiceCount = directServiceEntries.size,
+            debtGiven = debtGiven,
+            debtRecovered = debtRecovered,
+            totalExpenses = expenses,
+            cashPutInDrawer = cashIn,
+            cashTakenOut = cashOut,
+            bankDeposits = bankIn,
+            bankWithdrawals = bankOut,
+            changeTransactionsCount = changeEntries.size,
+            totalChangeReturned = totalChange,
+            aepsWithdrawalTotal = aepsTotal,
+            aepsCount = aepsEntries.size,
+            aepsCommission = aepsCommission,
+            netProfitAfterExpenses = roundTwo(posProfit + directEarnings - expenses)
+        )
+    }
+
+    private fun detectRelativeRange(
+        q: String,
+        nowMillis: Long
+    ): Triple<String, String, Pair<Long, Long>>? {
+        if (q.contains("yesterday") || q.contains("kal ") || q == "kal") {
+            val cal = Calendar.getInstance().apply {
+                timeInMillis = nowMillis
+                add(Calendar.DAY_OF_YEAR, -1)
+            }
+            return Triple("Yesterday", "Yesterday", startOfDayMillis(cal.timeInMillis) to endOfDayMillis(cal.timeInMillis))
+        }
+        if (q.contains("last week") || q.contains("previous week") || q.contains("pichle haft")) {
+            val thisWeekStart = periodStartMillis(EarningsPeriod.WEEK, nowMillis)
+            val start = Calendar.getInstance().apply {
+                timeInMillis = thisWeekStart
+                add(Calendar.DAY_OF_YEAR, -7)
+            }.timeInMillis
+            val end = thisWeekStart - 1L
+            return Triple("Last Week", "Last Wk", start to end)
+        }
+        if (q.contains("last month") || q.contains("previous month") || q.contains("pichle mahin")) {
+            val thisMonthStart = periodStartMillis(EarningsPeriod.MONTH, nowMillis)
+            val start = Calendar.getInstance().apply {
+                timeInMillis = thisMonthStart
+                add(Calendar.MONTH, -1)
+            }.timeInMillis
+            val end = thisMonthStart - 1L
+            return Triple("Last Month", "Last Mo", start to end)
+        }
+        return null
     }
 
     fun answerQuestion(
@@ -294,6 +463,85 @@ object HisabAnalyticsEngine {
     ): SmartQueryAnswer {
         val q = rawQuery.trim().lowercase(Locale.ROOT)
         val fmt = BarcodeAndReceiptUtils::formatRupees
+
+        // 0A. Exact Full Customer Name Lookup first (prevents short names like "Aps" shadowing AEPS!)
+        val exactCustomerMatch = if (q.length >= 3) {
+            customerSummaries.firstOrNull { summary ->
+                val full = summary.customer.name.trim().lowercase(Locale.ROOT)
+                full.length >= 3 && q.contains(full)
+            }
+        } else null
+        if (exactCustomerMatch != null) {
+            return buildCustomerAnswer(rawQuery, exactCustomerMatch, fmt)
+        }
+
+        // 0B. AEPS / APS / Aadhaar Cash Withdrawal query
+        if (q.contains("aeps") || q.contains("aps") || q.contains("aadhaar") || q.contains("aadhar") ||
+            q.contains("mini atm") || q.contains("micro atm") || q.contains("csp") ||
+            q.contains("thumb") || q.contains("fingerprint") || q.contains("cash given")
+        ) {
+            val relative = detectRelativeRange(q, nowMillis)
+            val period = detectPeriod(q) ?: EarningsPeriod.TODAY
+            val (label, report) = if (relative != null) {
+                val (rLabel, _, bounds) = relative
+                rLabel to computeRangeReport(rLabel, rLabel, bounds.first, bounds.second, bills, moneyEntries, khataTransactions)
+            } else {
+                period.label to computePeriodReport(period, bills, moneyEntries, khataTransactions, nowMillis)
+            }
+            return SmartQueryAnswer(
+                question = rawQuery.ifBlank { "AEPS cash given today?" },
+                headlineLabel = "AEPS CASH GIVEN (${label.uppercase(Locale.ROOT)})",
+                headlineValue = fmt(report.aepsWithdrawalTotal),
+                summary = "${report.aepsCount} AEPS transaction(s). Cash handed out from Drawer & credited to your Online / AEPS Bank account. Commission earned: ${fmt(report.aepsCommission)}.",
+                metrics = listOf(
+                    SmartAnswerMetric("AEPS Fee", fmt(report.aepsCommission)),
+                    SmartAnswerMetric("Drawer Left", fmt(balances.drawerBalance)),
+                    SmartAnswerMetric("Online / AEPS", fmt(balances.bankBalance))
+                ),
+                action = SmartAnswerAction.OPEN_DRAWER_BANK,
+                actionLabel = "View AEPS Ledger",
+                isPositive = true
+            )
+        }
+
+        // 0C. Morning / Daily Opening Balance query
+        if (q.contains("opening") || q.contains("morning") || q.contains("start day") ||
+            q.contains("started") || q.contains("begin")
+        ) {
+            return if (balances.hasTodayOpeningSnapshot) {
+                val openDrawer = balances.todayOpeningDrawer ?: 0.0
+                val openBank = balances.todayOpeningBank ?: 0.0
+                SmartQueryAnswer(
+                    question = rawQuery.ifBlank { "Today opening balance?" },
+                    headlineLabel = "TODAY MORNING OPENING",
+                    headlineValue = fmt(roundTwo(openDrawer + openBank)),
+                    summary = "Started day with Drawer ${fmt(openDrawer)} + Online/AEPS ${fmt(openBank)}. Since then: AEPS cash given ${fmt(balances.todayAepsGiven)}, spent ${fmt(balances.todayDrawerSpent)}.",
+                    metrics = listOf(
+                        SmartAnswerMetric("Open Drawer", fmt(openDrawer)),
+                        SmartAnswerMetric("Open Online", fmt(openBank)),
+                        SmartAnswerMetric("Drawer Now", fmt(balances.drawerBalance))
+                    ),
+                    action = SmartAnswerAction.OPEN_DRAWER_BANK,
+                    actionLabel = "Open Cashbook",
+                    isPositive = true
+                )
+            } else {
+                SmartQueryAnswer(
+                    question = rawQuery.ifBlank { "Today opening balance?" },
+                    headlineLabel = "OPENING NOT SET TODAY",
+                    headlineValue = fmt(balances.totalCashAndBank),
+                    summary = "Current carried-over balances: Drawer ${fmt(balances.drawerBalance)} + Online/AEPS ${fmt(balances.bankBalance)}. Tap 'Start My Day' on Overview to confirm today's morning cash & online balance.",
+                    metrics = listOf(
+                        SmartAnswerMetric("Drawer Now", fmt(balances.drawerBalance)),
+                        SmartAnswerMetric("Online / AEPS", fmt(balances.bankBalance)),
+                        SmartAnswerMetric("AEPS Today", fmt(balances.todayAepsGiven))
+                    ),
+                    action = SmartAnswerAction.OPEN_DRAWER_BANK,
+                    actionLabel = "Open Cashbook",
+                    isPositive = true
+                )
+            }
+        }
 
         // 0. Total Money / Net Worth / Combined Position query
         if (q.contains("total money") || q.contains("total balance") || q.contains("net worth") ||
@@ -467,18 +715,69 @@ object HisabAnalyticsEngine {
             )
         }
 
-        // 6. Default: Period Earnings / Profit / Sales query (Today / Week / Month / Quarter / 6M / Year / All)
-        val period = detectPeriod(q) ?: EarningsPeriod.TODAY
+        // 5B. First-name customer lookup fallback (checked after core financial intents)
+        val firstNameCustomer = if (q.length >= 3) {
+            customerSummaries.firstOrNull { summary ->
+                val first = summary.customer.name.trim().lowercase(Locale.ROOT).split(" ").firstOrNull().orEmpty()
+                first.length >= 3 && Regex("\\b${Regex.escape(first)}\\b").containsMatchIn(q)
+            }
+        } else null
+        if (firstNameCustomer != null) {
+            return buildCustomerAnswer(rawQuery, firstNameCustomer, fmt)
+        }
+
+        // 6. Period Income / Earnings / Profit / Sales query (Yesterday / Last Week / Last Month / Today / Week / Month / Quarter / 6M / Year / All)
+        val relative = detectRelativeRange(q, nowMillis)
+        val detectedPeriod = detectPeriod(q)
+        val isProfitFocus = q.contains("profit") || q.contains("munafa") || q.contains("net") || q.contains("loss") || q.contains("nuksan")
+        val hasIncomeWord = q.contains("earn") || q.contains("income") || q.contains("kamai") || q.contains("kamaya") ||
+            q.contains("sale") || q.contains("revenue") || q.contains("profit") || q.contains("munafa") ||
+            q.contains("how much") || q.contains("kitna") || q.contains("total") || q.contains("money") ||
+            q.contains("report") || q.contains("summary")
+
+        if (relative != null) {
+            val (rLabel, _, bounds) = relative
+            val report = computeRangeReport(rLabel, rLabel, bounds.first, bounds.second, bills, moneyEntries, khataTransactions)
+            return if (isProfitFocus) {
+                SmartQueryAnswer(
+                    question = rawQuery,
+                    headlineLabel = "${rLabel.uppercase(Locale.ROOT)} NET PROFIT",
+                    headlineValue = fmt(report.netProfitAfterExpenses),
+                    summary = "POS profit (${fmt(report.posNetProfit)}) + direct income (${fmt(report.directServiceEarnings)}) − expenses (${fmt(report.totalExpenses)}).",
+                    metrics = listOf(
+                        SmartAnswerMetric("Total Income", fmt(report.totalEarnings)),
+                        SmartAnswerMetric("Bills", "${report.posBillsCount}"),
+                        SmartAnswerMetric("Recovered", fmt(report.debtRecovered))
+                    ),
+                    isPositive = report.netProfitAfterExpenses >= 0
+                )
+            } else {
+                SmartQueryAnswer(
+                    question = rawQuery,
+                    headlineLabel = "${rLabel.uppercase(Locale.ROOT)} TOTAL INCOME",
+                    headlineValue = fmt(report.totalEarnings),
+                    summary = "${report.posBillsCount} bill(s) worth ${fmt(report.posSalesRevenue)} + ${report.directServiceCount} direct entry worth ${fmt(report.directServiceEarnings)}. Change returned: ${fmt(report.totalChangeReturned)}.",
+                    metrics = listOf(
+                        SmartAnswerMetric("Net Profit", fmt(report.netProfitAfterExpenses)),
+                        SmartAnswerMetric("Recovered", fmt(report.debtRecovered)),
+                        SmartAnswerMetric("Expenses", fmt(report.totalExpenses))
+                    ),
+                    isPositive = report.totalEarnings >= 0.0
+                )
+            }
+        }
+
+        val period = detectedPeriod ?: EarningsPeriod.TODAY
         val report = computePeriodReport(period, bills, moneyEntries, khataTransactions, nowMillis)
-        val isProfitFocus = q.contains("profit") || q.contains("munafa") || q.contains("net")
+        val isUnknownFallback = rawQuery.isNotBlank() && detectedPeriod == null && !hasIncomeWord
         return if (isProfitFocus) {
             SmartQueryAnswer(
                 question = rawQuery.ifBlank { "${period.label} profit?" },
                 headlineLabel = "${period.label.uppercase(Locale.ROOT)} NET PROFIT",
                 headlineValue = fmt(report.netProfitAfterExpenses),
-                summary = "POS profit (${fmt(report.posNetProfit)}) + direct service earnings (${fmt(report.directServiceEarnings)}) minus expenses (${fmt(report.totalExpenses)}).",
+                summary = "POS profit (${fmt(report.posNetProfit)}) + direct earnings (${fmt(report.directServiceEarnings)}) − expenses (${fmt(report.totalExpenses)}).",
                 metrics = listOf(
-                    SmartAnswerMetric("Total Earnings", fmt(report.totalEarnings)),
+                    SmartAnswerMetric("Total Income", fmt(report.totalEarnings)),
                     SmartAnswerMetric("Bills", "${report.posBillsCount}"),
                     SmartAnswerMetric("Recovered", fmt(report.debtRecovered))
                 ),
@@ -487,9 +786,13 @@ object HisabAnalyticsEngine {
         } else {
             SmartQueryAnswer(
                 question = rawQuery.ifBlank { "How much did I earn ${period.label.lowercase(Locale.ROOT)}?" },
-                headlineLabel = "${period.label.uppercase(Locale.ROOT)} TOTAL EARNINGS",
+                headlineLabel = "${period.label.uppercase(Locale.ROOT)} TOTAL INCOME",
                 headlineValue = fmt(report.totalEarnings),
-                summary = "${report.posBillsCount} bill(s) worth ${fmt(report.posSalesRevenue)} + ${report.directServiceCount} direct earning(s) worth ${fmt(report.directServiceEarnings)}. Change returned: ${fmt(report.totalChangeReturned)}.",
+                summary = if (isUnknownFallback) {
+                    "Showing today's income (${report.posBillsCount} bills + ${report.directServiceCount} direct). Try asking: 'AEPS today', 'opening balance', 'yesterday income', 'last month', 'drawer', 'bank', or a customer name."
+                } else {
+                    "${report.posBillsCount} bill(s) worth ${fmt(report.posSalesRevenue)} + ${report.directServiceCount} direct earning(s) worth ${fmt(report.directServiceEarnings)}. Change returned: ${fmt(report.totalChangeReturned)}."
+                },
                 metrics = listOf(
                     SmartAnswerMetric("Net Profit", fmt(report.netProfitAfterExpenses)),
                     SmartAnswerMetric("Recovered", fmt(report.debtRecovered)),
@@ -500,14 +803,63 @@ object HisabAnalyticsEngine {
         }
     }
 
+    private fun buildCustomerAnswer(
+        rawQuery: String,
+        matchedCustomer: CustomerLedgerSummary,
+        fmt: (Double) -> String
+    ): SmartQueryAnswer {
+        val c = matchedCustomer.customer
+        val isAdvance = matchedCustomer.currentBalance < -0.01
+        val remText = c.nextReminderMillis?.let { " Call reminder: ${formatDayMonthTime(it)}." }.orEmpty()
+        return SmartQueryAnswer(
+            question = rawQuery,
+            headlineLabel = if (isAdvance) "${c.name.uppercase(Locale.ROOT)} • ADVANCE CREDIT" else "${c.name.uppercase(Locale.ROOT)} • BALANCE DUE",
+            headlineValue = if (isAdvance) fmt(kotlin.math.abs(matchedCustomer.currentBalance)) else fmt(matchedCustomer.currentBalance.coerceAtLeast(0.0)),
+            summary = if (matchedCustomer.hasPendingBalance) {
+                "${c.name} owes you ${fmt(matchedCustomer.currentBalance)} across ${matchedCustomer.transactions.size} record(s).$remText"
+            } else if (isAdvance) {
+                "${c.name} has ${fmt(kotlin.math.abs(matchedCustomer.currentBalance))} advance credit with your shop.$remText"
+            } else {
+                "${c.name} is fully settled with zero pending balance.$remText"
+            },
+            metrics = listOf(
+                SmartAnswerMetric("Total Debt", fmt(matchedCustomer.totalDebtGiven)),
+                SmartAnswerMetric("Recovered", fmt(matchedCustomer.totalRecovered)),
+                SmartAnswerMetric("Records", "${matchedCustomer.transactions.size}")
+            ),
+            action = SmartAnswerAction.OPEN_CUSTOMERS,
+            actionLabel = "Open Khata",
+            isPositive = !matchedCustomer.hasPendingBalance
+        )
+    }
+
+    const val AEPS_ID_PREFIX = "mled_aeps_"
+    const val AEPS_FEE_ID_PREFIX = "mled_aeps_fee_"
+    const val DAY_OPEN_TAG_PREFIX = "[DAY_OPEN"
+
+    fun formatDayOpenTag(drawerOpening: Double, bankOpening: Double): String {
+        val d = roundTwo(drawerOpening)
+        val b = roundTwo(bankOpening)
+        return String.format(Locale.US, "[DAY_OPEN drawer=%.2f bank=%.2f]", d, b)
+    }
+
+    fun parseDayOpenSnapshot(notes: String): Pair<Double, Double>? {
+        val match = Regex("\\[DAY_OPEN drawer=(-?\\d+(?:\\.\\d+)?) bank=(-?\\d+(?:\\.\\d+)?)\\]").find(notes)
+            ?: return null
+        val d = match.groupValues[1].toDoubleOrNull() ?: return null
+        val b = match.groupValues[2].toDoubleOrNull() ?: return null
+        if (!d.isFinite() || !b.isFinite()) return null
+        return d to b
+    }
+
     private fun detectPeriod(q: String): EarningsPeriod? = when {
-        q.contains("all time") || q.contains("lifetime") || q.contains("total ever") || q.contains("overall") -> EarningsPeriod.ALL_TIME
-        q.contains("6 month") || q.contains("six month") || q.contains("half year") || q.contains("6m") -> EarningsPeriod.HALF_YEAR
-        q.contains("quarter") || q.contains("3 month") || q.contains("three month") || q.contains("3m") -> EarningsPeriod.QUARTER
-        q.contains("year") || q.contains("saal") || q.contains("annual") || q.contains("12 month") -> EarningsPeriod.YEAR
-        q.contains("month") || q.contains("mahin") -> EarningsPeriod.MONTH
-        q.contains("week") || q.contains("7 day") || q.contains("haft") -> EarningsPeriod.WEEK
-        q.contains("today") || q.contains("aaj") || q.contains("day end") -> EarningsPeriod.TODAY
+        q.contains("all time") || q.contains("lifetime") || q.contains("total ever") || q.contains("overall") || q.contains("ever") -> EarningsPeriod.ALL_TIME
+        q.contains("6 month") || q.contains("six month") || q.contains("half year") || q.contains("6m") || q.contains("6 mahin") -> EarningsPeriod.HALF_YEAR
+        q.contains("quarter") || q.contains("3 month") || q.contains("three month") || q.contains("3m") || q.contains("3 mahin") -> EarningsPeriod.QUARTER
+        q.contains("year") || q.contains("saal") || q.contains("annual") || q.contains("12 month") || q.contains("12m") -> EarningsPeriod.YEAR
+        q.contains("month") || q.contains("mahin") || q.contains("monthly") -> EarningsPeriod.MONTH
+        q.contains("week") || q.contains("7 day") || q.contains("haft") || q.contains("weekly") -> EarningsPeriod.WEEK
+        q.contains("today") || q.contains("aaj") || q.contains("day end") || q.contains("daily") -> EarningsPeriod.TODAY
         else -> null
     }
 
@@ -549,12 +901,18 @@ object HisabAnalyticsEngine {
         append("💰 *Today's Earnings:* ${fmt(todayReport.totalEarnings)}\n")
         append("• POS Sales (${todayReport.posBillsCount} bills): ${fmt(todayReport.posSalesRevenue)}\n")
         append("• Direct / Service Earnings: ${fmt(todayReport.directServiceEarnings)}\n")
+        append("• AEPS Cash Given (${todayReport.aepsCount}x): ${fmt(todayReport.aepsWithdrawalTotal)} (Fee ${fmt(todayReport.aepsCommission)})\n")
         append("• Change Returned: ${fmt(todayReport.totalChangeReturned)} (${todayReport.changeTransactionsCount}x)\n")
         append("• Expenses: ${fmt(todayReport.totalExpenses)}\n")
         append("• Net Profit Today: ${fmt(todayReport.netProfitAfterExpenses)}\n\n")
+        if (balances.hasTodayOpeningSnapshot) {
+            append("🌅 *Morning Opening Balance:*\n")
+            append("• Opening Drawer Cash: ${fmt(balances.todayOpeningDrawer ?: 0.0)}\n")
+            append("• Opening Online / AEPS: ${fmt(balances.todayOpeningBank ?: 0.0)}\n\n")
+        }
         append("🏦 *Current Balances:*\n")
         append("• Cash Drawer (Galla): ${fmt(balances.drawerBalance)}\n")
-        append("• Bank / UPI: ${fmt(balances.bankBalance)}\n")
+        append("• Online / Bank / AEPS: ${fmt(balances.bankBalance)}\n")
         append("• Total Cash + Bank: ${fmt(balances.totalCashAndBank)}\n\n")
         append("📒 *Udhaar / Debt Status:*\n")
         append("• Debt Given Today: ${fmt(todayReport.debtGiven)}\n")

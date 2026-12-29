@@ -14,6 +14,8 @@ import com.example.data.model.MoneyLedgerEntry
 import com.example.data.model.PeriodReport
 import com.example.data.model.SmartQueryAnswer
 import com.example.data.model.UiState
+import com.example.data.model.VoiceEntryKind
+import com.example.data.model.VoiceHisabPlan
 import com.example.data.repository.HisabRepository
 import com.example.util.HisabAnalyticsEngine
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -68,6 +70,9 @@ class HisabViewModel(
     private val _lastQuestion = MutableStateFlow("How much did I earn today?")
     val lastQuestion: StateFlow<String> = _lastQuestion.asStateFlow()
 
+    private val _answerPulse = MutableStateFlow(0)
+    val answerPulse: StateFlow<Int> = _answerPulse.asStateFlow()
+
     private val _events = MutableSharedFlow<String>()
     val events = _events.asSharedFlow()
 
@@ -118,11 +123,21 @@ class HisabViewModel(
 
     val smartAnswer: StateFlow<SmartQueryAnswer> = combine(
         _lastQuestion,
+        _answerPulse,
         _bills,
         moneyEntries,
         transactions,
         customerSummaries
-    ) { question, bills, entries, txs, summaries ->
+    ) { args ->
+        val question = args[0] as String
+        @Suppress("UNCHECKED_CAST")
+        val bills = args[2] as List<Bill>
+        @Suppress("UNCHECKED_CAST")
+        val entries = args[3] as List<MoneyLedgerEntry>
+        @Suppress("UNCHECKED_CAST")
+        val txs = args[4] as List<KhataTransaction>
+        @Suppress("UNCHECKED_CAST")
+        val summaries = args[5] as List<CustomerLedgerSummary>
         val balances = HisabAnalyticsEngine.computeAccountBalances(entries, summaries, bills)
         HisabAnalyticsEngine.answerQuestion(
             rawQuery = question,
@@ -164,6 +179,7 @@ class HisabViewModel(
         val clean = query.trim()
         if (clean.isNotBlank()) {
             _lastQuestion.value = clean
+            _answerPulse.value += 1
         }
     }
 
@@ -346,6 +362,64 @@ class HisabViewModel(
         }
     }
 
+    fun recordAepsWithdrawal(
+        amount: Double,
+        commission: Double,
+        commissionAccount: LedgerAccount,
+        customerName: String,
+        notes: String,
+        occurredAtMillis: Long = System.currentTimeMillis(),
+        onSaved: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            val res = repository.recordAepsWithdrawal(
+                userId = currentUserId,
+                amount = amount,
+                commission = commission,
+                commissionAccount = commissionAccount,
+                customerName = customerName,
+                notes = notes,
+                occurredAtMillis = occurredAtMillis
+            )
+            res.onSuccess {
+                onSaved()
+                _events.emit("AEPS cash withdrawal recorded!")
+            }.onFailure { err ->
+                _events.emit(err.localizedMessage ?: "Could not save AEPS withdrawal")
+            }
+        }
+    }
+
+    fun saveDailyOpeningBalance(
+        targetDrawer: Double,
+        targetBank: Double,
+        currentDrawer: Double,
+        currentBank: Double,
+        addOnTop: Boolean,
+        note: String,
+        onSaved: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            val res = repository.saveDailyOpeningBalance(
+                userId = currentUserId,
+                targetDrawer = targetDrawer,
+                targetBank = targetBank,
+                currentDrawer = currentDrawer,
+                currentBank = currentBank,
+                addOnTop = addOnTop,
+                note = note
+            )
+            res.onSuccess {
+                onSaved()
+                _events.emit(
+                    if (addOnTop) "Morning cash & online balance added!" else "Today's opening balance updated!"
+                )
+            }.onFailure { err ->
+                _events.emit(err.localizedMessage ?: "Could not save opening balance")
+            }
+        }
+    }
+
     fun deleteMoneyEntry(entryId: String) {
         viewModelScope.launch {
             val res = repository.deleteMoneyEntry(currentUserId, entryId)
@@ -353,6 +427,183 @@ class HisabViewModel(
                 _events.emit("Cash/Bank entry removed")
             }.onFailure { err ->
                 _events.emit(err.localizedMessage ?: "Could not remove entry")
+            }
+        }
+    }
+
+    fun applyVerifiedVoicePlan(
+        plan: VoiceHisabPlan,
+        onCompleted: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            var savedCount = 0
+            var failedCount = 0
+            val now = System.currentTimeMillis()
+            var runningDrawer = accountBalances.value.drawerBalance
+            var runningBank = accountBalances.value.bankBalance
+
+            val opening = plan.opening
+            if (opening != null && opening.included) {
+                val res = repository.saveDailyOpeningBalance(
+                    userId = currentUserId,
+                    targetDrawer = opening.drawerAmount,
+                    targetBank = opening.bankAmount,
+                    currentDrawer = runningDrawer,
+                    currentBank = runningBank,
+                    addOnTop = opening.addOnTop,
+                    note = opening.note.ifBlank { "Morning opening (Voice AI)" }
+                )
+                if (res.isSuccess) {
+                    savedCount++
+                    if (opening.addOnTop) {
+                        runningDrawer += opening.drawerAmount
+                        runningBank += opening.bankAmount
+                    } else {
+                        runningDrawer = opening.drawerAmount
+                        runningBank = opening.bankAmount
+                    }
+                } else {
+                    failedCount++
+                }
+            }
+
+            // Build mutable lookup map of known customers & balances so multiple entries for the same customer stay consistent
+            val knownCustomersByLower = customers.value.associateBy { it.name.trim().lowercase() }.toMutableMap()
+            val runningCustomerDue = customerSummaries.value.associate { it.customer.id to it.currentBalance }.toMutableMap()
+
+            suspend fun resolveOrCreateCustomer(rawName: String): KhataCustomer? {
+                val cleanName = rawName.trim()
+                if (cleanName.isBlank()) return null
+                val lower = cleanName.lowercase()
+                knownCustomersByLower[lower]?.let { return it }
+                val fuzzy = knownCustomersByLower.entries.firstOrNull { (key, _) ->
+                    key.startsWith(lower) || lower.startsWith(key)
+                }?.value
+                if (fuzzy != null) return fuzzy
+                val created = repository.saveCustomer(
+                    userId = currentUserId,
+                    existingId = null,
+                    name = cleanName,
+                    phone = "",
+                    address = "",
+                    notes = "Created via AI Voice Entry"
+                ).getOrNull() ?: return null
+                knownCustomersByLower[created.name.trim().lowercase()] = created
+                runningCustomerDue[created.id] = 0.0
+                return created
+            }
+
+            plan.entries.filter { it.included && it.amount > 0.0 }.forEachIndexed { idx, draft ->
+                val ts = now + idx * 5L
+                val result: Result<Any> = when (draft.kind) {
+                    VoiceEntryKind.AEPS_WITHDRAWAL -> repository.recordAepsWithdrawal(
+                        userId = currentUserId,
+                        amount = draft.amount,
+                        commission = draft.commission,
+                        commissionAccount = draft.commissionAccount,
+                        customerName = draft.customerName,
+                        notes = draft.notes.ifBlank { "Added via AI Voice" },
+                        occurredAtMillis = ts
+                    )
+
+                    VoiceEntryKind.DEBT_GIVEN -> {
+                        val customer = resolveOrCreateCustomer(draft.customerName)
+                        if (customer != null) {
+                            val currentDue = runningCustomerDue[customer.id] ?: 0.0
+                            val debtRes = repository.recordCustomerDebt(
+                                userId = currentUserId,
+                                customerId = customer.id,
+                                amount = draft.amount,
+                                isHistoricalRecord = false,
+                                reason = draft.title.ifBlank { "Udhaar via Voice AI" },
+                                serviceCategory = "Grocery / Goods",
+                                notes = draft.notes,
+                                occurredAtMillis = ts,
+                                deductFromAccount = null,
+                                reminderMillis = null,
+                                currentBalanceBefore = currentDue
+                            )
+                            if (debtRes.isSuccess) {
+                                runningCustomerDue[customer.id] = (currentDue + draft.amount).coerceAtLeast(0.0)
+                            }
+                            debtRes
+                        } else {
+                            repository.recordMoneyEntry(
+                                userId = currentUserId,
+                                flowType = MoneyFlowType.DEBT_GIVEN,
+                                account = draft.account,
+                                targetAccount = null,
+                                amount = draft.amount,
+                                title = draft.title.ifBlank { "Debt Given" },
+                                notes = draft.notes.ifBlank { "Added via AI Voice" },
+                                occurredAtMillis = ts
+                            )
+                        }
+                    }
+
+                    VoiceEntryKind.DEBT_RECOVERED -> {
+                        val customer = resolveOrCreateCustomer(draft.customerName)
+                        if (customer != null) {
+                            val currentDue = runningCustomerDue[customer.id] ?: 0.0
+                            val payRes = repository.recordCustomerPayment(
+                                userId = currentUserId,
+                                customerId = customer.id,
+                                amount = draft.amount,
+                                account = draft.account,
+                                notes = draft.notes.ifBlank { draft.title.ifBlank { "Recovered via AI Voice" } },
+                                occurredAtMillis = ts,
+                                clearReminderIfSettled = true,
+                                currentBalanceBefore = currentDue
+                            )
+                            if (payRes.isSuccess) {
+                                runningCustomerDue[customer.id] = (currentDue - draft.amount).coerceAtLeast(0.0)
+                            }
+                            payRes
+                        } else {
+                            repository.recordMoneyEntry(
+                                userId = currentUserId,
+                                flowType = MoneyFlowType.DEBT_RECOVERED,
+                                account = draft.account,
+                                targetAccount = null,
+                                amount = draft.amount,
+                                title = draft.title.ifBlank { "Debt Recovered" },
+                                notes = draft.notes.ifBlank { "Added via AI Voice" },
+                                occurredAtMillis = ts
+                            )
+                        }
+                    }
+
+                    else -> {
+                        val effectiveTendered = if (draft.kind == VoiceEntryKind.NOTE_EXCHANGE) {
+                            maxOf(draft.cashTendered, draft.amount)
+                        } else {
+                            draft.cashTendered
+                        }
+                        repository.recordMoneyEntry(
+                            userId = currentUserId,
+                            flowType = draft.kind.toMoneyFlowType(),
+                            account = draft.account,
+                            targetAccount = draft.targetAccount,
+                            amount = draft.amount,
+                            cashTendered = effectiveTendered,
+                            changeReturned = draft.changeReturned,
+                            title = draft.title.ifBlank { draft.kind.displayLabel },
+                            notes = draft.notes.ifBlank { "Added via AI Voice" },
+                            occurredAtMillis = ts
+                        )
+                    }
+                }
+
+                if (result.isSuccess) savedCount++ else failedCount++
+            }
+
+            onCompleted()
+            if (savedCount > 0 && failedCount == 0) {
+                _events.emit("Saved $savedCount verified ${if (savedCount == 1) "entry" else "entries"}!")
+            } else if (savedCount > 0) {
+                _events.emit("Saved $savedCount entries ($failedCount failed — please check cashbook).")
+            } else {
+                _events.emit("Could not save voice entries. Please try again.")
             }
         }
     }

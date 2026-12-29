@@ -27,7 +27,8 @@ enum class MoneyFlowType(
     DEBT_GIVEN("Cash Loan Given", "Debt Out", false),
     DEBT_RECOVERED("Debt Recovered", "Recovered", false),
     EXPENSE("Shop Expense", "Expense", false),
-    OPENING_BALANCE("Opening Balance", "Opening", false);
+    OPENING_BALANCE("Opening Balance", "Opening", false),
+    AEPS_WITHDRAWAL("AEPS Cash Withdrawal", "AEPS", false);
 
     companion object {
         fun fromRaw(raw: String?): MoneyFlowType =
@@ -120,7 +121,8 @@ data class MoneyLedgerEntry(
             MoneyFlowType.DEBT_GIVEN,
             MoneyFlowType.EXPENSE -> -amount
 
-            MoneyFlowType.TRANSFER -> -amount
+            MoneyFlowType.TRANSFER,
+            MoneyFlowType.AEPS_WITHDRAWAL -> -amount
             MoneyFlowType.NOTE_EXCHANGE -> 0.0
         }
 
@@ -157,6 +159,13 @@ data class AccountBalances(
     val totalRecoveredAllTime: Double = 0.0,
     val todayEarning: Double = 0.0,
     val todayChangeReturned: Double = 0.0,
+    val todayAepsGiven: Double = 0.0,
+    val todayAepsCount: Int = 0,
+    val todayAepsCommission: Double = 0.0,
+    val todayDrawerSpent: Double = 0.0,
+    val todayOpeningDrawer: Double? = null,
+    val todayOpeningBank: Double? = null,
+    val hasTodayOpeningSnapshot: Boolean = false,
     val overdueRemindersCount: Int = 0,
     val dueTodayRemindersCount: Int = 0
 ) {
@@ -181,6 +190,9 @@ data class PeriodReport(
     val bankWithdrawals: Double = 0.0,
     val changeTransactionsCount: Int = 0,
     val totalChangeReturned: Double = 0.0,
+    val aepsWithdrawalTotal: Double = 0.0,
+    val aepsCount: Int = 0,
+    val aepsCommission: Double = 0.0,
     val netProfitAfterExpenses: Double = 0.0
 )
 

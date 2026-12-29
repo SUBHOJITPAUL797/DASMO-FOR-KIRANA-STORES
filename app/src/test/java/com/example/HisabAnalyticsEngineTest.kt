@@ -263,4 +263,130 @@ class HisabAnalyticsEngineTest {
         assertEquals("BANK / UPI BALANCE", bankWeekAns.headlineLabel)
         assertTrue(bankWeekAns.summary.contains("This Week"))
     }
+
+    @Test
+    fun smartAsk_handlesYesterday_lastMonth_customerLookup_andFallback() {
+        val now = Calendar.getInstance().apply {
+            set(2026, Calendar.DECEMBER, 30, 14, 0, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+        val yesterday = now - 24L * 60L * 60L * 1000L
+        val lastMonth = Calendar.getInstance().apply {
+            set(2026, Calendar.NOVEMBER, 15, 12, 0, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+
+        val customer = KhataCustomer(id = "c_ram", userId = "u1", name = "Ramesh Sharma")
+        val txs = listOf(
+            KhataTransaction(
+                id = "t_ram", userId = "u1", customerId = "c_ram",
+                type = KhataEntryType.DEBT, amount = 450.0, reason = "Rice bag",
+                occurredAtMillis = yesterday
+            )
+        )
+        val money = listOf(
+            MoneyLedgerEntry(
+                id = "m_yest", userId = "u1", flowType = MoneyFlowType.SALE_EARNING,
+                account = LedgerAccount.DRAWER, amount = 750.0, countsAsEarning = true,
+                title = "Yesterday sale", occurredAtMillis = yesterday
+            ),
+            MoneyLedgerEntry(
+                id = "m_lm", userId = "u1", flowType = MoneyFlowType.SALE_EARNING,
+                account = LedgerAccount.BANK, amount = 2200.0, countsAsEarning = true,
+                title = "Nov sale", occurredAtMillis = lastMonth
+            )
+        )
+        val summaries = HisabAnalyticsEngine.computeCustomerSummaries(listOf(customer), txs, now)
+        val balances = HisabAnalyticsEngine.computeAccountBalances(money, summaries, emptyList(), now)
+
+        val yestAns = HisabAnalyticsEngine.answerQuestion("yesterday income", emptyList(), money, txs, summaries, balances, now)
+        assertEquals("YESTERDAY TOTAL INCOME", yestAns.headlineLabel)
+        assertTrue(yestAns.headlineValue.contains("750"))
+
+        val lmAns = HisabAnalyticsEngine.answerQuestion("last month kamai", emptyList(), money, txs, summaries, balances, now)
+        assertEquals("LAST MONTH TOTAL INCOME", lmAns.headlineLabel)
+        assertTrue(lmAns.headlineValue.contains("2,200") || lmAns.headlineValue.contains("2200"))
+
+        val custAns = HisabAnalyticsEngine.answerQuestion("Ramesh balance", emptyList(), money, txs, summaries, balances, now)
+        assertTrue(custAns.headlineLabel.contains("RAMESH"))
+        assertTrue(custAns.headlineValue.contains("450"))
+
+        val fallbackAns = HisabAnalyticsEngine.answerQuestion("hello xyz", emptyList(), money, txs, summaries, balances, now)
+        assertTrue(fallbackAns.summary.contains("Try asking:"))
+    }
+
+    @Test
+    fun aeps_dailyOpening_andChangeScenario_balancedAndQueryable() {
+        val now = Calendar.getInstance().apply {
+            set(2026, Calendar.DECEMBER, 30, 10, 30, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+
+        val openTag = HisabAnalyticsEngine.formatDayOpenTag(15500.0, 5000.0)
+        val money = listOf(
+            // Morning opening: ₹15,500 cash in drawer + ₹5,000 in Online / AEPS
+            MoneyLedgerEntry(
+                id = "mled_open_d", userId = "u1", flowType = MoneyFlowType.OPENING_BALANCE,
+                account = LedgerAccount.DRAWER, amount = 15500.0, countsAsEarning = false,
+                title = "Morning Drawer Opening Cash", notes = "Morning opening check $openTag",
+                occurredAtMillis = now
+            ),
+            MoneyLedgerEntry(
+                id = "mled_open_b", userId = "u1", flowType = MoneyFlowType.OPENING_BALANCE,
+                account = LedgerAccount.BANK, amount = 5000.0, countsAsEarning = false,
+                title = "Morning Online / AEPS Opening", notes = "Morning opening check $openTag",
+                occurredAtMillis = now + 1L
+            ),
+            // Customer AEPS withdrawal: ₹2,000 cash given from Drawer, credited to Online/AEPS + ₹20 fee in Drawer
+            MoneyLedgerEntry(
+                id = "${HisabAnalyticsEngine.AEPS_ID_PREFIX}abc", userId = "u1",
+                flowType = MoneyFlowType.AEPS_WITHDRAWAL,
+                account = LedgerAccount.DRAWER, targetAccount = LedgerAccount.BANK,
+                amount = 2000.0, countsAsEarning = false,
+                title = "AEPS Withdrawal • Suresh", occurredAtMillis = now + 60_000L
+            ),
+            MoneyLedgerEntry(
+                id = "${HisabAnalyticsEngine.AEPS_FEE_ID_PREFIX}abc", userId = "u1",
+                flowType = MoneyFlowType.SALE_EARNING,
+                account = LedgerAccount.DRAWER, amount = 20.0, countsAsEarning = true,
+                title = "AEPS Fee • Suresh", occurredAtMillis = now + 60_001L
+            ),
+            // Customer gives ₹500 note, earns ₹300, returns ₹200 change
+            MoneyLedgerEntry(
+                id = "m_sale_chg", userId = "u1", flowType = MoneyFlowType.SALE_EARNING,
+                account = LedgerAccount.DRAWER, amount = 300.0,
+                cashTendered = 500.0, changeReturned = 200.0, countsAsEarning = true,
+                title = "Counter sale", occurredAtMillis = now + 120_000L
+            )
+        )
+
+        val balances = HisabAnalyticsEngine.computeAccountBalances(money, emptyList(), emptyList(), now)
+        assertTrue(balances.hasTodayOpeningSnapshot)
+        assertEquals(15500.0, balances.todayOpeningDrawer ?: -1.0, 0.001)
+        assertEquals(5000.0, balances.todayOpeningBank ?: -1.0, 0.001)
+        assertEquals(2000.0, balances.todayAepsGiven, 0.001)
+        assertEquals(1, balances.todayAepsCount)
+        assertEquals(20.0, balances.todayAepsCommission, 0.001)
+        assertEquals(200.0, balances.todayChangeReturned, 0.001)
+        // Drawer: 15,500 - 2,000 + 20 + (500 - 200) = 13,820
+        assertEquals(13820.0, balances.drawerBalance, 0.001)
+        // Online / AEPS: 5,000 + 2,000 = 7,000
+        assertEquals(7000.0, balances.bankBalance, 0.001)
+        // Today Earning: 20 (AEPS fee) + 300 (sale) = 320
+        assertEquals(320.0, balances.todayEarning, 0.001)
+
+        val report = HisabAnalyticsEngine.computePeriodReport(EarningsPeriod.TODAY, emptyList(), money, emptyList(), now)
+        assertEquals(2000.0, report.aepsWithdrawalTotal, 0.001)
+        assertEquals(1, report.aepsCount)
+        assertEquals(20.0, report.aepsCommission, 0.001)
+        assertEquals(320.0, report.totalEarnings, 0.001)
+
+        val apsAns = HisabAnalyticsEngine.answerQuestion("aps today", emptyList(), money, emptyList(), emptyList(), balances, now)
+        assertTrue(apsAns.headlineLabel.contains("AEPS CASH GIVEN"))
+        assertTrue(apsAns.headlineValue.contains("2,000") || apsAns.headlineValue.contains("2000"))
+
+        val openAns = HisabAnalyticsEngine.answerQuestion("morning opening", emptyList(), money, emptyList(), emptyList(), balances, now)
+        assertEquals("TODAY MORNING OPENING", openAns.headlineLabel)
+        assertTrue(openAns.headlineValue.contains("20,500") || openAns.headlineValue.contains("20500"))
+    }
 }

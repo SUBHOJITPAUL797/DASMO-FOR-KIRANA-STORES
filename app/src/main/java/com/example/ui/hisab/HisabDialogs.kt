@@ -42,11 +42,13 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CurrencyExchange
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.PointOfSale
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.SwapHoriz
+import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -78,14 +80,20 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.model.AccountBalances
 import com.example.data.model.KHATA_SERVICE_CATEGORIES
 import com.example.data.model.KhataCustomer
 import com.example.data.model.LedgerAccount
 import com.example.data.model.MoneyFlowType
+import com.example.ui.theme.CrimsonContainer
 import com.example.ui.theme.EmeraldContainer
 import com.example.ui.theme.EmeraldGreen
+import com.example.ui.theme.EmeraldGreenDeep
 import com.example.ui.theme.OnEmeraldContainer
+import com.example.ui.theme.PlusJakartaFontFamily
+import com.example.ui.theme.SaffronContainer
 import com.example.ui.theme.SaffronOrange
+import com.example.ui.theme.ZomatoCrimson
 import com.example.util.BarcodeAndReceiptUtils
 import com.example.util.HisabAnalyticsEngine
 import com.example.util.KhataReminderScheduler
@@ -908,7 +916,12 @@ fun SetReminderSheet(
                 ) {
                     Icon(Icons.Rounded.Alarm, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("Scheduled Alert", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                        Text(
+                            text = "Scheduled Alert",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.78f)
+                        )
                         Text(
                             text = reminderMillis?.let { HisabAnalyticsEngine.formatDayMonthTime(it) } ?: "No reminder set",
                             style = MaterialTheme.typography.titleMedium,
@@ -1016,10 +1029,29 @@ fun SetReminderSheet(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+private enum class SimpleMoneyGroup(
+    val title: String,
+    val subtitle: String,
+    val accent: Color,
+    val bg: Color
+) {
+    EARNED("Sale / Earned", "With change helper", EmeraldGreenDeep, EmeraldContainer),
+    AEPS("AEPS Withdraw", "Give cash, get Online", Color(0xFF2563EB), Color(0xFFEFF6FF)),
+    SPENT_OUT("Paid / Expense", "Spend or take out", ZomatoCrimson, CrimsonContainer),
+    ADD_MOVE("Add / Move", "Cash, Transfer, Note", SaffronOrange, SaffronContainer)
+}
+
+private enum class AddMoveSubMode(val label: String) {
+    ADD_CASH("Add Cash / Bank"),
+    TRANSFER("Transfer"),
+    BREAK_NOTE("Break Note")
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun MoneyEntrySheet(
     initialFlowType: MoneyFlowType = MoneyFlowType.SALE_EARNING,
+    currentBalances: AccountBalances = AccountBalances(),
     onSave: (
         flowType: MoneyFlowType,
         account: LedgerAccount,
@@ -1031,10 +1063,46 @@ fun MoneyEntrySheet(
         notes: String,
         occurredAtMillis: Long
     ) -> Unit,
+    onSaveAeps: (
+        amount: Double,
+        commission: Double,
+        commissionAccount: LedgerAccount,
+        customerName: String,
+        notes: String,
+        occurredAtMillis: Long
+    ) -> Unit = { _, _, _, _, _, _ -> },
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
-    var flowType by remember(initialFlowType) { mutableStateOf(initialFlowType) }
+    val fmt = BarcodeAndReceiptUtils::formatRupees
+
+    var group by remember(initialFlowType) {
+        mutableStateOf(
+            when (initialFlowType) {
+                MoneyFlowType.SALE_EARNING -> SimpleMoneyGroup.EARNED
+                MoneyFlowType.AEPS_WITHDRAWAL -> SimpleMoneyGroup.AEPS
+                MoneyFlowType.EXPENSE, MoneyFlowType.DRAWER_WITHDRAWAL, MoneyFlowType.BANK_WITHDRAWAL -> SimpleMoneyGroup.SPENT_OUT
+                MoneyFlowType.DRAWER_DEPOSIT, MoneyFlowType.BANK_DEPOSIT,
+                MoneyFlowType.OPENING_BALANCE, MoneyFlowType.TRANSFER, MoneyFlowType.NOTE_EXCHANGE -> SimpleMoneyGroup.ADD_MOVE
+                MoneyFlowType.DEBT_GIVEN, MoneyFlowType.DEBT_RECOVERED -> SimpleMoneyGroup.EARNED
+            }
+        )
+    }
+    var addMoveSub by remember(initialFlowType) {
+        mutableStateOf(
+            when (initialFlowType) {
+                MoneyFlowType.TRANSFER -> AddMoveSubMode.TRANSFER
+                MoneyFlowType.NOTE_EXCHANGE -> AddMoveSubMode.BREAK_NOTE
+                else -> AddMoveSubMode.ADD_CASH
+            }
+        )
+    }
+    var isOpeningBalance by remember(initialFlowType) {
+        mutableStateOf(initialFlowType == MoneyFlowType.OPENING_BALANCE)
+    }
+    var isPersonalWithdrawal by remember(initialFlowType) {
+        mutableStateOf(initialFlowType == MoneyFlowType.DRAWER_WITHDRAWAL || initialFlowType == MoneyFlowType.BANK_WITHDRAWAL)
+    }
     var account by remember(initialFlowType) {
         mutableStateOf(
             when (initialFlowType) {
@@ -1045,37 +1113,75 @@ fun MoneyEntrySheet(
     }
     var amountText by remember { mutableStateOf("") }
     var noteReceivedText by remember { mutableStateOf("") }
+    var aepsCommissionText by remember { mutableStateOf("") }
+    var aepsFeeAccount by remember { mutableStateOf(LedgerAccount.DRAWER) }
+    var aepsCustomerName by remember { mutableStateOf("") }
     var title by remember { mutableStateOf("") }
-    var notes by remember { mutableStateOf("") }
     var occurredAtMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var amountError by remember { mutableStateOf(false) }
 
-    val quickFlowOptions = remember {
-        listOf(
-            MoneyFlowType.SALE_EARNING,
-            MoneyFlowType.DRAWER_DEPOSIT,
-            MoneyFlowType.DRAWER_WITHDRAWAL,
-            MoneyFlowType.EXPENSE,
-            MoneyFlowType.BANK_DEPOSIT,
-            MoneyFlowType.BANK_WITHDRAWAL,
-            MoneyFlowType.TRANSFER,
-            MoneyFlowType.NOTE_EXCHANGE,
-            MoneyFlowType.OPENING_BALANCE
-        )
+    val resolvedFlowType = when (group) {
+        SimpleMoneyGroup.EARNED -> MoneyFlowType.SALE_EARNING
+        SimpleMoneyGroup.AEPS -> MoneyFlowType.AEPS_WITHDRAWAL
+        SimpleMoneyGroup.SPENT_OUT -> when {
+            !isPersonalWithdrawal -> MoneyFlowType.EXPENSE
+            account == LedgerAccount.BANK -> MoneyFlowType.BANK_WITHDRAWAL
+            else -> MoneyFlowType.DRAWER_WITHDRAWAL
+        }
+        SimpleMoneyGroup.ADD_MOVE -> when (addMoveSub) {
+            AddMoveSubMode.ADD_CASH -> when {
+                isOpeningBalance -> MoneyFlowType.OPENING_BALANCE
+                account == LedgerAccount.BANK -> MoneyFlowType.BANK_DEPOSIT
+                else -> MoneyFlowType.DRAWER_DEPOSIT
+            }
+            AddMoveSubMode.TRANSFER -> MoneyFlowType.TRANSFER
+            AddMoveSubMode.BREAK_NOTE -> MoneyFlowType.NOTE_EXCHANGE
+        }
     }
 
-    val amountVal = amountText.toDoubleOrNull() ?: 0.0
-    val noteVal = noteReceivedText.toDoubleOrNull() ?: 0.0
-    val computedChange = if (flowType == MoneyFlowType.SALE_EARNING && noteVal > amountVal && amountVal > 0.0) {
+    val amountVal = amountText.toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0.0 } ?: 0.0
+    val noteVal = noteReceivedText.toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0.0 } ?: 0.0
+    val feeVal = aepsCommissionText.toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0.0 } ?: 0.0
+    val changeToReturn = if (resolvedFlowType == MoneyFlowType.SALE_EARNING &&
+        account == LedgerAccount.DRAWER &&
+        noteVal > amountVal &&
+        amountVal > 0.0
+    ) {
         noteVal - amountVal
-    } else if (flowType == MoneyFlowType.NOTE_EXCHANGE) {
+    } else if (resolvedFlowType == MoneyFlowType.NOTE_EXCHANGE) {
         noteVal
     } else 0.0
+
+    // Live Before -> After Balance Preview math so EVERY user understands the exact impact!
+    val previewDrawerDelta = when (resolvedFlowType) {
+        MoneyFlowType.SALE_EARNING, MoneyFlowType.DRAWER_DEPOSIT, MoneyFlowType.OPENING_BALANCE ->
+            if (account == LedgerAccount.DRAWER) amountVal else 0.0
+        MoneyFlowType.EXPENSE, MoneyFlowType.DRAWER_WITHDRAWAL ->
+            if (account == LedgerAccount.DRAWER) -amountVal else 0.0
+        MoneyFlowType.TRANSFER -> if (account == LedgerAccount.DRAWER) -amountVal else amountVal
+        MoneyFlowType.AEPS_WITHDRAWAL -> -amountVal + (if (aepsFeeAccount == LedgerAccount.DRAWER) feeVal else 0.0)
+        else -> 0.0
+    }
+    val previewBankDelta = when (resolvedFlowType) {
+        MoneyFlowType.SALE_EARNING, MoneyFlowType.BANK_DEPOSIT, MoneyFlowType.OPENING_BALANCE ->
+            if (account == LedgerAccount.BANK) amountVal else 0.0
+        MoneyFlowType.EXPENSE, MoneyFlowType.BANK_WITHDRAWAL ->
+            if (account == LedgerAccount.BANK) -amountVal else 0.0
+        MoneyFlowType.TRANSFER -> if (account == LedgerAccount.BANK) -amountVal else amountVal
+        MoneyFlowType.AEPS_WITHDRAWAL -> amountVal + (if (aepsFeeAccount == LedgerAccount.BANK) feeVal else 0.0)
+        else -> 0.0
+    }
+    val previewEarningDelta = when (resolvedFlowType) {
+        MoneyFlowType.SALE_EARNING -> amountVal
+        MoneyFlowType.AEPS_WITHDRAWAL -> feeVal
+        else -> 0.0
+    }
+    val activeInputAmount = if (resolvedFlowType == MoneyFlowType.NOTE_EXCHANGE) noteVal else amountVal
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = MaterialTheme.colorScheme.surface,
+        containerColor = MaterialTheme.colorScheme.background,
         modifier = Modifier.statusBarsPadding()
     ) {
         Column(
@@ -1084,19 +1190,24 @@ fun MoneyEntrySheet(
                 .verticalScroll(rememberScrollState())
                 .imePadding()
                 .navigationBarsPadding()
-                .padding(horizontal = 20.dp)
+                .padding(horizontal = 18.dp)
                 .padding(bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
+            // Clean Header
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("Cash Drawer & Bank Entry", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                     Text(
-                        text = "Record sales with change, cash brought in, bank & expenses",
+                        text = "Record Money",
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "Pick what happened — see your Drawer & Online update live",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -1106,78 +1217,405 @@ fun MoneyEntrySheet(
                 }
             }
 
-            Row(
-                modifier = Modifier.horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                quickFlowOptions.forEach { option ->
-                    FilterChip(
-                        selected = flowType == option,
-                        onClick = {
-                            flowType = option
-                            account = when (option) {
-                                MoneyFlowType.BANK_DEPOSIT, MoneyFlowType.BANK_WITHDRAWAL -> LedgerAccount.BANK
-                                MoneyFlowType.NOTE_EXCHANGE, MoneyFlowType.DRAWER_DEPOSIT, MoneyFlowType.DRAWER_WITHDRAWAL -> LedgerAccount.DRAWER
-                                else -> account
-                            }
-                        },
-                        leadingIcon = {
+            // STEP 1: Simple 2x2 Plain-English Action Cards
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "1. What happened?",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold
+                )
+                SimpleMoneyGroup.entries.chunked(2).forEach { rowGroups ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        rowGroups.forEach { option ->
+                            val selected = group == option
                             val icon = when (option) {
-                                MoneyFlowType.SALE_EARNING -> Icons.Rounded.PointOfSale
-                                MoneyFlowType.TRANSFER -> Icons.Rounded.SwapHoriz
-                                MoneyFlowType.NOTE_EXCHANGE -> Icons.Rounded.CurrencyExchange
-                                MoneyFlowType.DRAWER_DEPOSIT, MoneyFlowType.BANK_DEPOSIT -> Icons.Rounded.Add
-                                MoneyFlowType.DRAWER_WITHDRAWAL, MoneyFlowType.BANK_WITHDRAWAL, MoneyFlowType.EXPENSE -> Icons.Rounded.Remove
-                                else -> Icons.Rounded.AccountBalance
+                                SimpleMoneyGroup.EARNED -> Icons.Rounded.PointOfSale
+                                SimpleMoneyGroup.AEPS -> Icons.Rounded.Fingerprint
+                                SimpleMoneyGroup.SPENT_OUT -> Icons.Rounded.Remove
+                                SimpleMoneyGroup.ADD_MOVE -> Icons.Rounded.SwapHoriz
                             }
-                            Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp))
-                        },
-                        label = { Text(option.shortLabel, maxLines = 1) },
-                        modifier = Modifier.heightIn(min = 48.dp)
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = if (selected) option.bg else MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(
+                                    width = if (selected) 2.dp else 1.dp,
+                                    color = if (selected) option.accent else MaterialTheme.colorScheme.outline
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 66.dp)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .clickable {
+                                        group = option
+                                        amountError = false
+                                        if (option != SimpleMoneyGroup.EARNED && option != SimpleMoneyGroup.ADD_MOVE) {
+                                            noteReceivedText = ""
+                                        }
+                                        if (option == SimpleMoneyGroup.AEPS) {
+                                            account = LedgerAccount.DRAWER
+                                        }
+                                    }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(34.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(if (selected) option.accent.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = icon,
+                                            contentDescription = null,
+                                            tint = if (selected) option.accent else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = option.title,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (selected) option.accent else MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = option.subtitle,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Simple contextual sub-toggle (only when needed!)
+            when (group) {
+                SimpleMoneyGroup.SPENT_OUT -> {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = !isPersonalWithdrawal,
+                            onClick = { isPersonalWithdrawal = false },
+                            label = { Text("Shop Expense", fontFamily = PlusJakartaFontFamily) },
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                        )
+                        FilterChip(
+                            selected = isPersonalWithdrawal,
+                            onClick = { isPersonalWithdrawal = true },
+                            label = { Text("Took Cash Out", fontFamily = PlusJakartaFontFamily) },
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                        )
+                    }
+                }
+                SimpleMoneyGroup.ADD_MOVE -> {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            AddMoveSubMode.entries.forEach { sub ->
+                                FilterChip(
+                                    selected = addMoveSub == sub,
+                                    onClick = {
+                                        addMoveSub = sub
+                                        if (sub == AddMoveSubMode.BREAK_NOTE) {
+                                            account = LedgerAccount.DRAWER
+                                        } else {
+                                            noteReceivedText = ""
+                                        }
+                                    },
+                                    label = {
+                                        Text(
+                                            text = sub.label,
+                                            fontFamily = PlusJakartaFontFamily,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    },
+                                    modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                                )
+                            }
+                        }
+                        if (addMoveSub == AddMoveSubMode.ADD_CASH) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                FilterChip(
+                                    selected = !isOpeningBalance,
+                                    onClick = { isOpeningBalance = false },
+                                    label = { Text("Extra Cash Added", fontFamily = PlusJakartaFontFamily) },
+                                    modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                                )
+                                FilterChip(
+                                    selected = isOpeningBalance,
+                                    onClick = { isOpeningBalance = true },
+                                    label = { Text("Opening Balance", fontFamily = PlusJakartaFontFamily) },
+                                    modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+                SimpleMoneyGroup.EARNED, SimpleMoneyGroup.AEPS -> Unit
+            }
+
+            // AEPS explainer banner
+            AnimatedVisibility(visible = resolvedFlowType == MoneyFlowType.AEPS_WITHDRAWAL) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = Color(0xFFEFF6FF),
+                    border = BorderStroke(1.dp, Color(0xFF2563EB).copy(alpha = 0.25f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "How AEPS works: Customer withdraws from their bank → cash goes OUT of your Drawer (−) and enters your Online / AEPS account (+). Any commission you charge counts as your Income.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color(0xFF1E3A8A),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
                     )
                 }
             }
 
-            if (flowType != MoneyFlowType.NOTE_EXCHANGE) {
-                OutlinedTextField(
-                    value = amountText,
-                    onValueChange = {
-                        if (it.isEmpty() || it.matches(Regex("^\\d*\\.?\\d{0,2}$"))) {
-                            amountText = it
-                            amountError = false
+            // STEP 2: Where? (Cash Drawer vs Bank / UPI, or Transfer Direction)
+            if (resolvedFlowType != MoneyFlowType.NOTE_EXCHANGE && resolvedFlowType != MoneyFlowType.AEPS_WITHDRAWAL) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = if (resolvedFlowType == MoneyFlowType.TRANSFER) "2. Direction" else "2. Which money?",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (resolvedFlowType == MoneyFlowType.TRANSFER) {
+                            FilterChip(
+                                selected = account == LedgerAccount.DRAWER,
+                                onClick = { account = LedgerAccount.DRAWER },
+                                label = { Text("Drawer → Bank", fontFamily = PlusJakartaFontFamily, fontWeight = FontWeight.SemiBold) },
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                            )
+                            FilterChip(
+                                selected = account == LedgerAccount.BANK,
+                                onClick = { account = LedgerAccount.BANK },
+                                label = { Text("Bank → Drawer", fontFamily = PlusJakartaFontFamily, fontWeight = FontWeight.SemiBold) },
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                            )
+                        } else {
+                            FilterChip(
+                                selected = account == LedgerAccount.DRAWER,
+                                onClick = { account = LedgerAccount.DRAWER },
+                                leadingIcon = { Icon(Icons.Rounded.Payments, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                label = {
+                                    Text(
+                                        text = "Drawer (${fmt(currentBalances.drawerBalance)})",
+                                        fontFamily = PlusJakartaFontFamily,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                },
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                            )
+                            FilterChip(
+                                selected = account == LedgerAccount.BANK,
+                                onClick = {
+                                    account = LedgerAccount.BANK
+                                    if (resolvedFlowType == MoneyFlowType.SALE_EARNING) {
+                                        noteReceivedText = ""
+                                    }
+                                },
+                                leadingIcon = { Icon(Icons.Rounded.AccountBalance, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                label = {
+                                    Text(
+                                        text = "Online (${fmt(currentBalances.bankBalance)})",
+                                        fontFamily = PlusJakartaFontFamily,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                },
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                            )
                         }
-                    },
-                    label = {
-                        Text(
-                            when (flowType) {
-                                MoneyFlowType.SALE_EARNING -> "Earning / Sale Amount (₹) *"
-                                MoneyFlowType.EXPENSE -> "Expense Amount (₹) *"
-                                MoneyFlowType.TRANSFER -> "Transfer Amount (₹) *"
-                                else -> "Amount (₹) *"
-                            }
-                        )
-                    },
-                    prefix = { Text("₹ ") },
-                    isError = amountError,
-                    supportingText = if (amountError) { { Text("Enter amount greater than ₹0") } } else null,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("hisab_money_amount_input")
-                )
+                    }
+                }
             }
 
-            // Smart Change / Note Calculator for direct cash earnings & note exchanges!
+            // STEP 3: Amount + Quick Note Chips
+            if (resolvedFlowType != MoneyFlowType.NOTE_EXCHANGE) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = when (resolvedFlowType) {
+                            MoneyFlowType.SALE_EARNING -> "3. How much did you earn?"
+                            MoneyFlowType.AEPS_WITHDRAWAL -> "2. Cash given to customer (₹)"
+                            MoneyFlowType.EXPENSE -> "3. How much did you spend?"
+                            MoneyFlowType.TRANSFER -> "3. How much to move?"
+                            else -> "3. How much?"
+                        },
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                    OutlinedTextField(
+                        value = amountText,
+                        onValueChange = {
+                            if (it.isEmpty() || it.matches(Regex("^\\d*\\.?\\d{0,2}$"))) {
+                                amountText = it
+                                amountError = false
+                            }
+                        },
+                        placeholder = {
+                            Text(
+                                if (resolvedFlowType == MoneyFlowType.AEPS_WITHDRAWAL) "e.g. 2000"
+                                else "Enter amount e.g. 300"
+                            )
+                        },
+                        prefix = { Text("₹ ", fontWeight = FontWeight.Bold) },
+                        isError = amountError,
+                        supportingText = if (amountError) {
+                            { Text("Please enter an amount greater than ₹0") }
+                        } else null,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("hisab_money_amount_input")
+                    )
+                    val quickList = if (resolvedFlowType == MoneyFlowType.AEPS_WITHDRAWAL) {
+                        listOf(500, 1000, 2000, 3000, 5000, 10000)
+                    } else {
+                        listOf(100, 300, 500, 1000, 2000)
+                    }
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        quickList.forEach { quickAmt ->
+                            FilterChip(
+                                selected = amountText == quickAmt.toString(),
+                                onClick = {
+                                    amountText = quickAmt.toString()
+                                    amountError = false
+                                },
+                                label = { Text("₹$quickAmt", fontFamily = PlusJakartaFontFamily) },
+                                modifier = Modifier.heightIn(min = 48.dp)
+                            )
+                        }
+                    }
+
+                    // Friendly overdraft alert for AEPS
+                    if (resolvedFlowType == MoneyFlowType.AEPS_WITHDRAWAL &&
+                        amountVal > currentBalances.drawerBalance &&
+                        amountVal > 0.0
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = SaffronContainer,
+                            border = BorderStroke(1.dp, SaffronOrange.copy(alpha = 0.45f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "Heads up: Drawer shows ${fmt(currentBalances.drawerBalance)}. If you brought morning cash (e.g. ₹15,500), set 'Start My Day' so your Drawer stays accurate.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            // AEPS Optional Commission & Customer Name
+            AnimatedVisibility(visible = resolvedFlowType == MoneyFlowType.AEPS_WITHDRAWAL) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = "3. Commission / Fee Earned (Optional)",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                        OutlinedTextField(
+                            value = aepsCommissionText,
+                            onValueChange = {
+                                if (it.isEmpty() || it.matches(Regex("^\\d*\\.?\\d{0,2}$"))) {
+                                    aepsCommissionText = it
+                                }
+                            },
+                            placeholder = { Text("0 (or e.g. 20)") },
+                            prefix = { Text("₹ ", fontWeight = FontWeight.Bold) },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            listOf(0, 10, 20, 30, 50).forEach { fee ->
+                                FilterChip(
+                                    selected = (fee == 0 && aepsCommissionText.isBlank()) || aepsCommissionText == fee.toString(),
+                                    onClick = { aepsCommissionText = if (fee == 0) "" else fee.toString() },
+                                    label = { Text(if (fee == 0) "No Fee" else "₹$fee", fontFamily = PlusJakartaFontFamily) },
+                                    modifier = Modifier.heightIn(min = 48.dp)
+                                )
+                            }
+                        }
+                        if (feeVal > 0.0) {
+                            Text(
+                                text = "Where did customer pay the fee?",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                FilterChip(
+                                    selected = aepsFeeAccount == LedgerAccount.DRAWER,
+                                    onClick = { aepsFeeAccount = LedgerAccount.DRAWER },
+                                    label = { Text("Cash Drawer", fontFamily = PlusJakartaFontFamily) },
+                                    modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                                )
+                                FilterChip(
+                                    selected = aepsFeeAccount == LedgerAccount.BANK,
+                                    onClick = { aepsFeeAccount = LedgerAccount.BANK },
+                                    label = { Text("Online / AEPS", fontFamily = PlusJakartaFontFamily) },
+                                    modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                                )
+                            }
+                        }
+                        OutlinedTextField(
+                            value = aepsCustomerName,
+                            onValueChange = { aepsCustomerName = it },
+                            label = { Text("Customer Name (Optional)") },
+                            placeholder = { Text("e.g. Suresh Das") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+            }
+
+            // Optional Big Note & Change Helper (ONLY for Cash Sale or Break Big Note)
             AnimatedVisibility(
-                visible = (flowType == MoneyFlowType.SALE_EARNING && account == LedgerAccount.DRAWER) ||
-                    flowType == MoneyFlowType.NOTE_EXCHANGE
+                visible = (resolvedFlowType == MoneyFlowType.SALE_EARNING && account == LedgerAccount.DRAWER) ||
+                    resolvedFlowType == MoneyFlowType.NOTE_EXCHANGE
             ) {
                 Surface(
                     shape = RoundedCornerShape(16.dp),
-                    color = EmeraldContainer.copy(alpha = 0.7f),
-                    border = BorderStroke(1.dp, EmeraldGreen.copy(alpha = 0.4f)),
+                    color = EmeraldContainer.copy(alpha = 0.72f),
+                    border = BorderStroke(1.dp, EmeraldGreen.copy(alpha = 0.35f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
@@ -1185,132 +1623,172 @@ fun MoneyEntrySheet(
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Text(
-                            text = if (flowType == MoneyFlowType.NOTE_EXCHANGE) {
-                                "Note Exchange (No Earning)"
+                            text = if (resolvedFlowType == MoneyFlowType.NOTE_EXCHANGE) {
+                                "Which big note did you change?"
                             } else {
-                                "Note Taken & Change Returned (Optional)"
+                                "Customer gave a bigger note? (Change Helper)"
                             },
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
                             color = OnEmeraldContainer
                         )
-                        Row(
-                            modifier = Modifier.horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        Text(
+                            text = if (resolvedFlowType == MoneyFlowType.NOTE_EXCHANGE) {
+                                "Records ₹0 earning — only tracks cash changed into small notes."
+                            } else {
+                                "Example: Earned ₹300, customer gave ₹500 → tap or type ₹500 below and we record ₹200 returned."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = OnEmeraldContainer.copy(alpha = 0.8f)
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
+                            if (resolvedFlowType == MoneyFlowType.SALE_EARNING) {
+                                FilterChip(
+                                    selected = noteReceivedText.isBlank(),
+                                    onClick = { noteReceivedText = "" },
+                                    label = { Text("Exact Cash", fontFamily = PlusJakartaFontFamily) },
+                                    modifier = Modifier.heightIn(min = 48.dp)
+                                )
+                            }
                             listOf(100, 200, 500, 1000, 2000).forEach { note ->
                                 FilterChip(
                                     selected = noteReceivedText == note.toString(),
                                     onClick = { noteReceivedText = note.toString() },
-                                    label = { Text("₹$note") },
+                                    label = { Text("₹$note", fontFamily = PlusJakartaFontFamily) },
                                     modifier = Modifier.heightIn(min = 48.dp)
                                 )
                             }
                         }
+                        // Custom note amount input (for ₹600, ₹1500, ₹50, etc.)
                         OutlinedTextField(
                             value = noteReceivedText,
                             onValueChange = {
-                                if (it.isEmpty() || it.matches(Regex("^\\d*\\.?\\d{0,2}$"))) noteReceivedText = it
+                                if (it.isEmpty() || it.matches(Regex("^\\d*\\.?\\d{0,2}$"))) {
+                                    noteReceivedText = it
+                                    amountError = false
+                                }
                             },
                             label = {
                                 Text(
-                                    if (flowType == MoneyFlowType.NOTE_EXCHANGE) "Note Amount Changed (₹)"
-                                    else "Customer Gave Note (₹) — e.g. 500"
+                                    if (resolvedFlowType == MoneyFlowType.NOTE_EXCHANGE) "Big note amount (₹)"
+                                    else "Or type cash customer gave (₹)"
                                 )
                             },
-                            prefix = { Text("₹ ") },
+                            prefix = { Text("₹ ", fontWeight = FontWeight.Bold) },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                             singleLine = true,
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.fillMaxWidth()
                         )
-                        if (flowType == MoneyFlowType.SALE_EARNING && amountVal > 0.0 && noteVal > amountVal) {
+                        if (resolvedFlowType == MoneyFlowType.SALE_EARNING && amountVal > 0.0 && noteVal > amountVal) {
                             Surface(
                                 shape = RoundedCornerShape(10.dp),
                                 color = EmeraldGreen
                             ) {
                                 Text(
-                                    text = "Return ${BarcodeAndReceiptUtils.formatRupees(computedChange)} change • Drawer +${BarcodeAndReceiptUtils.formatRupees(amountVal)} • Earning ${BarcodeAndReceiptUtils.formatRupees(amountVal)}",
-                                    style = MaterialTheme.typography.labelMedium,
+                                    text = "Gave ${fmt(noteVal)} • Earned ${fmt(amountVal)} • Return ${fmt(changeToReturn)} change",
+                                    style = MaterialTheme.typography.labelLarge,
                                     color = Color.White,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
                                 )
                             }
-                        } else if (flowType == MoneyFlowType.SALE_EARNING && amountVal > 0.0 && noteVal > 0.0 && noteVal < amountVal) {
+                        } else if (resolvedFlowType == MoneyFlowType.SALE_EARNING && amountVal > 0.0 && noteVal > 0.0 && noteVal < amountVal) {
                             Text(
-                                text = "Note entered is less than earning amount — change calculation skipped.",
+                                text = "Cash given is smaller than earning amount — change skipped.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.error
                             )
-                        } else if (flowType == MoneyFlowType.NOTE_EXCHANGE && noteVal > 0.0) {
+                        } else if (resolvedFlowType == MoneyFlowType.NOTE_EXCHANGE && amountError) {
                             Text(
-                                text = "Records ₹${noteVal.toInt()} note changed into small cash (₹0 earning, net drawer ₹0).",
+                                text = "Please pick or enter which note you changed.",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = OnEmeraldContainer
+                                color = MaterialTheme.colorScheme.error
                             )
                         }
                     }
                 }
             }
 
-            if (flowType == MoneyFlowType.TRANSFER) {
-                Text("Transfer Direction", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    FilterChip(
-                        selected = account == LedgerAccount.DRAWER,
-                        onClick = { account = LedgerAccount.DRAWER },
-                        label = { Text("Drawer → Bank") },
-                        modifier = Modifier.weight(1f).heightIn(min = 48.dp)
-                    )
-                    FilterChip(
-                        selected = account == LedgerAccount.BANK,
-                        onClick = { account = LedgerAccount.BANK },
-                        label = { Text("Bank → Drawer") },
-                        modifier = Modifier.weight(1f).heightIn(min = 48.dp)
-                    )
-                }
-            } else if (flowType in listOf(
-                    MoneyFlowType.SALE_EARNING,
-                    MoneyFlowType.EXPENSE,
-                    MoneyFlowType.OPENING_BALANCE
-                )
-            ) {
-                Text("Account", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    FilterChip(
-                        selected = account == LedgerAccount.DRAWER,
-                        onClick = { account = LedgerAccount.DRAWER },
-                        leadingIcon = { Icon(Icons.Rounded.Payments, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                        label = { Text("Cash Drawer") },
-                        modifier = Modifier.weight(1f).heightIn(min = 48.dp)
-                    )
-                    FilterChip(
-                        selected = account == LedgerAccount.BANK,
-                        onClick = {
-                            account = LedgerAccount.BANK
-                            if (flowType == MoneyFlowType.SALE_EARNING) {
-                                noteReceivedText = ""
+            // LIVE "After You Save" Impact Card!
+            if (activeInputAmount > 0.0) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = "After you save:",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                        if (resolvedFlowType == MoneyFlowType.NOTE_EXCHANGE) {
+                            Text(
+                                text = "Cash Drawer stays ${fmt(currentBalances.drawerBalance)} (${fmt(noteVal)} big note changed into small notes, ₹0 income).",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        } else {
+                            val newDrawer = currentBalances.drawerBalance + previewDrawerDelta
+                            val newBank = currentBalances.bankBalance + previewBankDelta
+                            if (previewDrawerDelta != 0.0) {
+                                val sign = if (previewDrawerDelta > 0) "+" else "−"
+                                Text(
+                                    text = "Cash Drawer: ${fmt(currentBalances.drawerBalance)} → ${fmt(newDrawer)} ($sign${fmt(kotlin.math.abs(previewDrawerDelta))})",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (previewDrawerDelta > 0) EmeraldGreenDeep else ZomatoCrimson
+                                )
                             }
-                        },
-                        leadingIcon = { Icon(Icons.Rounded.AccountBalance, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                        label = { Text("Bank / UPI") },
-                        modifier = Modifier.weight(1f).heightIn(min = 48.dp)
-                    )
+                            if (previewBankDelta != 0.0) {
+                                val sign = if (previewBankDelta > 0) "+" else "−"
+                                Text(
+                                    text = "Online / Bank / AEPS: ${fmt(currentBalances.bankBalance)} → ${fmt(newBank)} ($sign${fmt(kotlin.math.abs(previewBankDelta))})",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (previewBankDelta > 0) EmeraldGreenDeep else ZomatoCrimson
+                                )
+                            }
+                            if (resolvedFlowType == MoneyFlowType.SALE_EARNING && account == LedgerAccount.DRAWER && noteVal > amountVal && amountVal > 0.0) {
+                                Text(
+                                    text = "Change math: Received ${fmt(noteVal)} note − Returned ${fmt(changeToReturn)} change = +${fmt(amountVal)} net in Drawer.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = EmeraldGreenDeep
+                                )
+                            }
+                            Text(
+                                text = if (previewEarningDelta > 0.0) {
+                                    "Today's Income: +${fmt(previewEarningDelta)} (${if (resolvedFlowType == MoneyFlowType.AEPS_WITHDRAWAL) "AEPS fee earning" else "counts as shop earning"})"
+                                } else {
+                                    "Today's Income: unchanged (not counted as earning)"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (previewEarningDelta > 0.0) EmeraldGreenDeep else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
                 }
             }
 
+            // Optional Note & Date
             OutlinedTextField(
                 value = title,
                 onValueChange = { title = it },
-                label = { Text("Label / Reason (Optional)") },
+                label = { Text("Short Note / Reason (Optional)") },
                 placeholder = {
                     Text(
-                        when (flowType) {
-                            MoneyFlowType.SALE_EARNING -> "e.g. Service work / direct counter sale"
-                            MoneyFlowType.DRAWER_DEPOSIT -> "e.g. Morning cash brought from home"
-                            MoneyFlowType.EXPENSE -> "e.g. Shop tea, electricity bill, transport"
-                            else -> "Short description"
+                        when (group) {
+                            SimpleMoneyGroup.EARNED -> "e.g. Repair work, counter sale"
+                            SimpleMoneyGroup.AEPS -> "e.g. Aadhaar withdrawal, bank ref"
+                            SimpleMoneyGroup.SPENT_OUT -> "e.g. Shop tea, transport, rent"
+                            SimpleMoneyGroup.ADD_MOVE -> "e.g. Brought from home / bank deposit"
                         }
                     )
                 },
@@ -1322,54 +1800,79 @@ fun MoneyEntrySheet(
             OutlinedButton(
                 onClick = { pickDateTime(context, occurredAtMillis) { occurredAtMillis = it } },
                 shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
             ) {
                 Icon(Icons.Rounded.CalendarMonth, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
-                Text("When: ${HisabAnalyticsEngine.formatShortDateTime(occurredAtMillis)}")
+                Text("Date & Time: ${HisabAnalyticsEngine.formatShortDateTime(occurredAtMillis)}")
             }
 
+            // Crystal-clear action-specific Save Button
+            val saveLabel = when {
+                resolvedFlowType == MoneyFlowType.NOTE_EXCHANGE ->
+                    if (noteVal > 0.0) "Save ${fmt(noteVal)} Note Exchange" else "Save Note Exchange"
+                amountVal <= 0.0 -> "Save ${group.title}"
+                resolvedFlowType == MoneyFlowType.AEPS_WITHDRAWAL ->
+                    if (feeVal > 0.0) "Save ${fmt(amountVal)} AEPS (+${fmt(feeVal)} Fee)"
+                    else "Save ${fmt(amountVal)} AEPS Withdrawal"
+                resolvedFlowType == MoneyFlowType.SALE_EARNING -> "Save ${fmt(amountVal)} Earning"
+                resolvedFlowType == MoneyFlowType.EXPENSE -> "Save ${fmt(amountVal)} Expense"
+                resolvedFlowType == MoneyFlowType.TRANSFER -> "Move ${fmt(amountVal)} Now"
+                else -> "Save ${fmt(amountVal)}"
+            }
             Button(
                 onClick = {
-                    if (flowType == MoneyFlowType.NOTE_EXCHANGE) {
+                    if (resolvedFlowType == MoneyFlowType.NOTE_EXCHANGE) {
                         if (noteVal <= 0.0) {
                             amountError = true
                             return@Button
                         }
                         onSave(
-                            flowType,
+                            resolvedFlowType,
                             LedgerAccount.DRAWER,
                             null,
                             0.0,
                             noteVal,
                             noteVal,
                             title,
-                            notes,
+                            "Changed ${fmt(noteVal)} big note into small notes",
                             occurredAtMillis
                         )
-                    } else {
-                        if (!amountVal.isFinite() || amountVal <= 0.0) {
+                    } else if (resolvedFlowType == MoneyFlowType.AEPS_WITHDRAWAL) {
+                        if (amountVal <= 0.0) {
                             amountError = true
                             return@Button
                         }
-                        val target = if (flowType == MoneyFlowType.TRANSFER) {
+                        onSaveAeps(
+                            amountVal,
+                            feeVal,
+                            aepsFeeAccount,
+                            aepsCustomerName,
+                            title,
+                            occurredAtMillis
+                        )
+                    } else {
+                        if (amountVal <= 0.0) {
+                            amountError = true
+                            return@Button
+                        }
+                        val target = if (resolvedFlowType == MoneyFlowType.TRANSFER) {
                             if (account == LedgerAccount.DRAWER) LedgerAccount.BANK else LedgerAccount.DRAWER
                         } else null
-                        val tendered = if (flowType == MoneyFlowType.SALE_EARNING &&
+                        val tendered = if (resolvedFlowType == MoneyFlowType.SALE_EARNING &&
                             account == LedgerAccount.DRAWER &&
                             noteVal >= amountVal
                         ) noteVal else 0.0
                         val change = if (tendered > amountVal) tendered - amountVal else 0.0
-                        onSave(flowType, account, target, amountVal, tendered, change, title, notes, occurredAtMillis)
+                        val autoNote = if (change > 0.01) {
+                            "Received ${fmt(tendered)} note, returned ${fmt(change)} change"
+                        } else ""
+                        onSave(resolvedFlowType, account, target, amountVal, tendered, change, title, autoNote, occurredAtMillis)
                     }
                 },
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = when (flowType) {
-                        MoneyFlowType.EXPENSE, MoneyFlowType.DRAWER_WITHDRAWAL, MoneyFlowType.BANK_WITHDRAWAL -> MaterialTheme.colorScheme.error
-                        MoneyFlowType.SALE_EARNING, MoneyFlowType.DRAWER_DEPOSIT, MoneyFlowType.BANK_DEPOSIT -> EmeraldGreen
-                        else -> SaffronOrange
-                    }
-                ),
+                colors = ButtonDefaults.buttonColors(containerColor = group.accent),
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1378,7 +1881,298 @@ fun MoneyEntrySheet(
             ) {
                 Icon(Icons.Rounded.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
-                Text("Save ${flowType.shortLabel}", fontWeight = FontWeight.Bold)
+                Text(saveLabel, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+}
+
+private fun formatCleanAmountInput(amount: Double): String {
+    if (!amount.isFinite() || amount == 0.0) return ""
+    return if (amount % 1.0 == 0.0) amount.toLong().toString()
+    else String.format(java.util.Locale.US, "%.2f", amount)
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+fun DailyOpeningSheet(
+    currentBalances: AccountBalances,
+    onSaveOpening: (
+        targetDrawer: Double,
+        targetBank: Double,
+        addOnTop: Boolean,
+        note: String
+    ) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val fmt = BarcodeAndReceiptUtils::formatRupees
+    var addOnTop by remember { mutableStateOf(false) }
+    var drawerText by remember {
+        mutableStateOf(
+            if (currentBalances.drawerBalance > 0.01) formatCleanAmountInput(currentBalances.drawerBalance) else ""
+        )
+    }
+    var bankText by remember {
+        mutableStateOf(
+            if (currentBalances.bankBalance > 0.01) formatCleanAmountInput(currentBalances.bankBalance) else ""
+        )
+    }
+    var note by remember { mutableStateOf("") }
+    var errorText by remember { mutableStateOf<String?>(null) }
+
+    val drawerVal = if (drawerText.isBlank()) 0.0 else drawerText.toDoubleOrNull()
+    val bankVal = if (bankText.isBlank()) 0.0 else bankText.toDoubleOrNull()
+    val previewDrawer = if (drawerVal != null && drawerVal.isFinite()) {
+        if (addOnTop) currentBalances.drawerBalance + drawerVal else drawerVal
+    } else currentBalances.drawerBalance
+    val previewBank = if (bankVal != null && bankVal.isFinite()) {
+        if (addOnTop) currentBalances.bankBalance + bankVal else bankVal
+    } else currentBalances.bankBalance
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = MaterialTheme.colorScheme.background,
+        modifier = Modifier.statusBarsPadding()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .imePadding()
+                .navigationBarsPadding()
+                .padding(horizontal = 18.dp)
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(42.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(SaffronContainer),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.WbSunny,
+                            contentDescription = null,
+                            tint = SaffronOrange,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                    Column {
+                        Text(
+                            text = "Start My Day",
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "Set morning Cash Drawer & Online / AEPS balance",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                IconButton(onClick = onDismiss) {
+                    Icon(Icons.Rounded.Close, contentDescription = "Close")
+                }
+            }
+
+            // Simple Mode Switch — prevents accidental doubling!
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                FilterChip(
+                    selected = !addOnTop,
+                    onClick = {
+                        addOnTop = false
+                        drawerText = if (currentBalances.drawerBalance > 0.01) formatCleanAmountInput(currentBalances.drawerBalance) else ""
+                        bankText = if (currentBalances.bankBalance > 0.01) formatCleanAmountInput(currentBalances.bankBalance) else ""
+                        errorText = null
+                    },
+                    label = { Text("Exact Balance Now", fontFamily = PlusJakartaFontFamily, maxLines = 1) },
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                )
+                FilterChip(
+                    selected = addOnTop,
+                    onClick = {
+                        addOnTop = true
+                        drawerText = ""
+                        bankText = ""
+                        errorText = null
+                    },
+                    label = { Text("Add Fresh Cash", fontFamily = PlusJakartaFontFamily, maxLines = 1) },
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                )
+            }
+
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = if (!addOnTop) EmeraldContainer.copy(alpha = 0.6f) else SaffronContainer.copy(alpha = 0.7f),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = if (!addOnTop) {
+                        "Type exactly how much cash & online balance you have this morning. We adjust only the difference — your money will NEVER double."
+                    } else {
+                        "Use this if you brought fresh money from home (e.g. ₹15,500) to add ON TOP of what is already in your Drawer."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
+                )
+            }
+
+            // Drawer Cash input
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = if (!addOnTop) "Cash in Drawer (Galla) Now" else "Fresh Cash Brought for Drawer",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold
+                )
+                OutlinedTextField(
+                    value = drawerText,
+                    onValueChange = {
+                        if (it.isEmpty() || it.matches(Regex("^\\d*\\.?\\d{0,2}$"))) {
+                            drawerText = it
+                            errorText = null
+                        }
+                    },
+                    placeholder = { Text("e.g. 15500") },
+                    prefix = { Text("₹ ", fontWeight = FontWeight.Bold) },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("opening_drawer_input")
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    listOf(5000, 10000, 15500, 20000).forEach { amt ->
+                        FilterChip(
+                            selected = drawerText == amt.toString(),
+                            onClick = {
+                                drawerText = amt.toString()
+                                errorText = null
+                            },
+                            label = { Text(fmt(amt.toDouble()), fontFamily = PlusJakartaFontFamily) },
+                            modifier = Modifier.heightIn(min = 48.dp)
+                        )
+                    }
+                }
+            }
+
+            // Online / Bank / AEPS input
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = if (!addOnTop) "Online / Bank / AEPS Balance Now" else "Fresh Money Added Online / AEPS",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold
+                )
+                OutlinedTextField(
+                    value = bankText,
+                    onValueChange = {
+                        if (it.isEmpty() || it.matches(Regex("^\\d*\\.?\\d{0,2}$"))) {
+                            bankText = it
+                            errorText = null
+                        }
+                    },
+                    placeholder = { Text("e.g. 5000") },
+                    prefix = { Text("₹ ", fontWeight = FontWeight.Bold) },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("opening_bank_input")
+                )
+            }
+
+            errorText?.let { err ->
+                Text(text = err, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+            }
+
+            // Live Morning Balance Preview
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "Your Morning Starting Balance:",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "Cash Drawer: ${fmt(currentBalances.drawerBalance)} → ${fmt(previewDrawer)}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = EmeraldGreenDeep
+                    )
+                    Text(
+                        text = "Online / Bank / AEPS: ${fmt(currentBalances.bankBalance)} → ${fmt(previewBank)}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color(0xFF2563EB)
+                    )
+                    Text(
+                        text = "Total Available Today: ${fmt(previewDrawer + previewBank)} (₹0 income counted)",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            OutlinedTextField(
+                value = note,
+                onValueChange = { note = it },
+                label = { Text("Note (Optional)") },
+                placeholder = { Text("e.g. Brought ₹15,500 cash for AEPS & change") },
+                singleLine = true,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            Button(
+                onClick = {
+                    if (drawerVal == null || bankVal == null || drawerVal < 0.0 || bankVal < 0.0) {
+                        errorText = "Please enter valid numbers (₹0 or more)."
+                        return@Button
+                    }
+                    onSaveOpening(drawerVal, bankVal, addOnTop, note)
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = SaffronOrange),
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 52.dp)
+                    .testTag("save_daily_opening_button")
+            ) {
+                Icon(Icons.Rounded.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = if (!addOnTop) "Save Today's Opening Balance" else "Add Fresh Cash to Shop",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold
+                )
             }
         }
     }

@@ -87,9 +87,11 @@ import com.example.ui.hisab.AddDebtOrRecordSheet
 import com.example.ui.hisab.CollectPaymentSheet
 import com.example.ui.hisab.CustomerEditorSheet
 import com.example.ui.hisab.CustomerProfileSheet
+import com.example.ui.hisab.DailyOpeningSheet
 import com.example.ui.hisab.HisabScreen
 import com.example.ui.hisab.MoneyEntrySheet
 import com.example.ui.hisab.SetReminderSheet
+import com.example.ui.hisab.VoiceHisabSheet
 import com.example.ui.scanner.BarcodeScannerSheet
 import com.example.ui.scanner.QuickAddAndBillBarcodeSheet
 import com.example.ui.screens.BillsHistoryScreen
@@ -109,6 +111,7 @@ import com.example.ui.sheets.ShopLogoStudioSheet
 import com.example.ui.sheets.ShopSettingsSheet
 import com.example.ui.theme.KiranaFlowTheme
 import com.example.ui.viewmodel.HisabViewModel
+import com.example.ui.viewmodel.HisabVoiceAiViewModel
 import com.example.ui.viewmodel.PosViewModel
 import com.example.ui.viewmodel.ScanResolution
 import com.example.util.AppUpdateCheckState
@@ -117,6 +120,7 @@ import com.example.util.BarcodeAndReceiptUtils
 import com.example.util.GitHubUpdateManager
 import com.example.util.KhataReminderScheduler
 import com.example.util.ShopLogoGenerator
+import com.example.util.configureAppCheck
 import com.google.firebase.auth.FirebaseAuth
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -152,6 +156,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Must run before setContent, ViewModels, or any Firebase operations.
+        configureAppCheck(this, intent)
         openCustomerIdState.value = intent?.getStringExtra(KhataReminderScheduler.EXTRA_OPEN_CUSTOMER_ID)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT),
@@ -275,6 +281,9 @@ private fun MainPosShell(
         }
     )
 
+    val voiceAiViewModel: HisabVoiceAiViewModel = viewModel(key = "voice_ai_$currentUserId")
+    val voiceAiUiState by voiceAiViewModel.uiState.collectAsStateWithLifecycle()
+
     val profileState by viewModel.profileState.collectAsStateWithLifecycle()
     val productsState by viewModel.productsState.collectAsStateWithLifecycle()
     val billsState by viewModel.billsState.collectAsStateWithLifecycle()
@@ -295,6 +304,7 @@ private fun MainPosShell(
     val hisabTodayReport by hisabViewModel.todayReport.collectAsStateWithLifecycle()
     val hisabMonthReport by hisabViewModel.monthReport.collectAsStateWithLifecycle()
     val hisabSmartAnswer by hisabViewModel.smartAnswer.collectAsStateWithLifecycle()
+    val hisabAnswerPulse by hisabViewModel.answerPulse.collectAsStateWithLifecycle()
     val dueReminderBadgeCount = hisabBalances.overdueRemindersCount + hisabBalances.dueTodayRemindersCount
 
     val snackbarHostState = remember { SnackbarHostState() }
@@ -341,6 +351,9 @@ private fun MainPosShell(
     var collectTargetCustomerId by remember { mutableStateOf<String?>(null) }
     var reminderTargetCustomerId by remember { mutableStateOf<String?>(null) }
     var moneyEntryFlowType by remember { mutableStateOf<MoneyFlowType?>(null) }
+    var showDailyOpeningSheet by remember { mutableStateOf(false) }
+    var showVoiceAiSheet by remember { mutableStateOf(false) }
+    var voiceAiMorningMode by remember { mutableStateOf(false) }
 
     var autoCheckUpdates by remember {
         mutableStateOf(GitHubUpdateManager.isAutoCheckEnabled(context))
@@ -678,6 +691,7 @@ private fun MainPosShell(
                                 todayReport = hisabTodayReport,
                                 monthReport = hisabMonthReport,
                                 smartAnswer = hisabSmartAnswer,
+                                answerPulse = hisabAnswerPulse,
                                 onSelectPeriod = { hisabViewModel.selectPeriod(it) },
                                 onAskQuestion = { hisabViewModel.askQuestion(it) },
                                 onOpenNewCustomer = {
@@ -692,6 +706,12 @@ private fun MainPosShell(
                                 onQuickCollect = { collectTargetCustomerId = it.customer.id },
                                 onQuickReminder = { reminderTargetCustomerId = it.customer.id },
                                 onOpenMoneyEntry = { moneyEntryFlowType = it },
+                                onOpenDailyOpening = { showDailyOpeningSheet = true },
+                                onOpenVoiceAi = { isMorning ->
+                                    voiceAiMorningMode = isMorning
+                                    voiceAiViewModel.reset()
+                                    showVoiceAiSheet = true
+                                },
                                 onDeleteMoneyEntry = { hisabViewModel.deleteMoneyEntry(it.id) }
                             )
                         }
@@ -1313,6 +1333,7 @@ private fun MainPosShell(
     moneyEntryFlowType?.let { initialType ->
         MoneyEntrySheet(
             initialFlowType = initialType,
+            currentBalances = hisabBalances,
             onSave = { flowType, account, targetAccount, amount, tendered, change, title, notes, occurredAt ->
                 hisabViewModel.recordMoneyEntry(
                     flowType = flowType,
@@ -1327,7 +1348,70 @@ private fun MainPosShell(
                     onSaved = { moneyEntryFlowType = null }
                 )
             },
+            onSaveAeps = { amount, commission, commissionAccount, customerName, notes, occurredAt ->
+                hisabViewModel.recordAepsWithdrawal(
+                    amount = amount,
+                    commission = commission,
+                    commissionAccount = commissionAccount,
+                    customerName = customerName,
+                    notes = notes,
+                    occurredAtMillis = occurredAt,
+                    onSaved = { moneyEntryFlowType = null }
+                )
+            },
             onDismiss = { moneyEntryFlowType = null }
+        )
+    }
+
+    if (showDailyOpeningSheet) {
+        DailyOpeningSheet(
+            currentBalances = hisabBalances,
+            onSaveOpening = { targetDrawer, targetBank, addOnTop, note ->
+                hisabViewModel.saveDailyOpeningBalance(
+                    targetDrawer = targetDrawer,
+                    targetBank = targetBank,
+                    currentDrawer = hisabBalances.drawerBalance,
+                    currentBank = hisabBalances.bankBalance,
+                    addOnTop = addOnTop,
+                    note = note,
+                    onSaved = { showDailyOpeningSheet = false }
+                )
+            },
+            onDismiss = { showDailyOpeningSheet = false }
+        )
+    }
+
+    if (showVoiceAiSheet) {
+        val knownNames = remember(hisabCustomerSummaries) {
+            hisabCustomerSummaries.map { it.customer.name }
+        }
+        VoiceHisabSheet(
+            uiState = voiceAiUiState,
+            currentBalances = hisabBalances,
+            isMorningOnboarding = voiceAiMorningMode,
+            onParseTranscript = { spoken ->
+                voiceAiViewModel.parseTranscript(
+                    transcript = spoken,
+                    currentBalances = hisabBalances,
+                    existingCustomerNames = knownNames,
+                    isMorningOnboardingHint = voiceAiMorningMode
+                )
+            },
+            onUpdateOpening = { transform -> voiceAiViewModel.updateOpening(transform) },
+            onUpdateEntry = { id, transform -> voiceAiViewModel.updateEntry(id, transform) },
+            onSwitchEntryAccount = { id, acc -> voiceAiViewModel.switchAccount(id, acc) },
+            onRemoveEntry = { id -> voiceAiViewModel.removeEntry(id) },
+            onResetToInput = { voiceAiViewModel.reset() },
+            onConfirmPlan = { verifiedPlan ->
+                hisabViewModel.applyVerifiedVoicePlan(verifiedPlan) {
+                    showVoiceAiSheet = false
+                    voiceAiViewModel.reset()
+                }
+            },
+            onDismiss = {
+                showVoiceAiSheet = false
+                voiceAiViewModel.reset()
+            }
         )
     }
 }

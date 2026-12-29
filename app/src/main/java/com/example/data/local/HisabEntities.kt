@@ -227,6 +227,13 @@ interface HisabDao {
     }
 
     @Transaction
+    suspend fun deleteMoneyEntriesByIds(userId: String, entryIds: List<String>) {
+        entryIds.forEach { entryId ->
+            deleteMoneyEntryById(userId, entryId)
+        }
+    }
+
+    @Transaction
     suspend fun deleteCustomerCascade(userId: String, customerId: String) {
         deleteTransactionsForCustomer(userId, customerId)
         deleteCustomerById(userId, customerId)
