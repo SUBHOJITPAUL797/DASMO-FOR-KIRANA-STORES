@@ -20,13 +20,13 @@ enum class VoiceEntryKind(
     val shortHint: String
 ) {
     SALE_EARNING("Sale / Earned", "Counts as shop earning"),
-    AEPS_WITHDRAWAL("AEPS Withdraw", "Cash out Drawer → Online / AEPS"),
-    EXPENSE("Shop Expense", "Paid out from Drawer or Online"),
-    DRAWER_DEPOSIT("Cash Put in Drawer", "Adds cash to Drawer (not earning)"),
-    DRAWER_WITHDRAWAL("Cash Taken Out", "Removes cash from Drawer"),
-    BANK_DEPOSIT("Online / Bank In", "Adds money to Online / AEPS"),
-    BANK_WITHDRAWAL("Online / Bank Out", "Removes money from Online / AEPS"),
-    TRANSFER("Move Drawer ↔ Bank", "Transfers between your accounts"),
+    AEPS_WITHDRAWAL("AEPS Withdraw", "AEPS Cash → AEPS Bank (separate from My Bank)"),
+    EXPENSE("Shop Expense", "Paid out from chosen account"),
+    DRAWER_DEPOSIT("Put Cash In", "Adds cash (Drawer or AEPS Cash)"),
+    DRAWER_WITHDRAWAL("Take Cash Out", "Removes cash (Drawer or AEPS Cash)"),
+    BANK_DEPOSIT("Bank / AEPS In", "Adds money to My Bank or AEPS Bank"),
+    BANK_WITHDRAWAL("Bank / AEPS Out", "Removes money from My Bank or AEPS Bank"),
+    TRANSFER("Move Between Accounts", "e.g., AEPS Bank → My Bank or Drawer ↔ AEPS Cash"),
     NOTE_EXCHANGE("Break Note / Change", "Total cash stays the same"),
     DEBT_GIVEN("Debt Given (Udhaar)", "Customer owes you this amount"),
     DEBT_RECOVERED("Debt Recovered", "Customer paid old due");
@@ -54,6 +54,8 @@ enum class VoiceEntryKind(
 data class VoiceOpeningDraft(
     val drawerAmount: Double = 0.0,
     val bankAmount: Double = 0.0,
+    val aepsCashAmount: Double = 0.0,
+    val aepsBankAmount: Double = 0.0,
     val addOnTop: Boolean = false,
     val note: String = "",
     val included: Boolean = true
@@ -91,12 +93,22 @@ data class VoicePlanImpact(
     val drawerAfter: Double,
     val bankBefore: Double,
     val bankAfter: Double,
+    val aepsCashBefore: Double,
+    val aepsCashAfter: Double,
+    val aepsBankBefore: Double,
+    val aepsBankAfter: Double,
     val earningDelta: Double,
     val aepsDelta: Double,
     val debtDelta: Double
 ) {
     val drawerDelta: Double get() = drawerAfter - drawerBefore
     val bankDelta: Double get() = bankAfter - bankBefore
+    val aepsCashDelta: Double get() = aepsCashAfter - aepsCashBefore
+    val aepsBankDelta: Double get() = aepsBankAfter - aepsBankBefore
+    val shopTotalBefore: Double get() = drawerBefore + bankBefore
+    val shopTotalAfter: Double get() = drawerAfter + bankAfter
+    val aepsTotalBefore: Double get() = aepsCashBefore + aepsBankBefore
+    val aepsTotalAfter: Double get() = aepsCashAfter + aepsBankAfter
 }
 
 object VoiceHisabParser {
@@ -114,12 +126,20 @@ object VoiceHisabParser {
         val openingObj = root.optJSONObject("openingBalance")
         val opening = if (openingObj != null && openingObj.optBoolean("hasOpening", false)) {
             val drawer = openingObj.optDouble("drawerAmount", 0.0).coerceAtLeast(0.0).safeFinite()
-            val bank = openingObj.optDouble("bankOrAepsAmount", 0.0).coerceAtLeast(0.0).safeFinite()
+            val bank = when {
+                openingObj.has("bankAmount") -> openingObj.optDouble("bankAmount", 0.0)
+                openingObj.has("bankOrAepsAmount") -> openingObj.optDouble("bankOrAepsAmount", 0.0)
+                else -> 0.0
+            }.coerceAtLeast(0.0).safeFinite()
+            val aepsCash = openingObj.optDouble("aepsCashAmount", 0.0).coerceAtLeast(0.0).safeFinite()
+            val aepsBank = openingObj.optDouble("aepsBankAmount", 0.0).coerceAtLeast(0.0).safeFinite()
             val addOnTop = openingObj.optBoolean("addOnTop", false)
             val note = openingObj.optString("note", "").trim()
             VoiceOpeningDraft(
                 drawerAmount = drawer,
                 bankAmount = bank,
+                aepsCashAmount = aepsCash,
+                aepsBankAmount = aepsBank,
                 addOnTop = addOnTop,
                 note = note,
                 included = true
@@ -136,24 +156,34 @@ object VoiceHisabParser {
                 val rawAmount = obj.optDouble("amount", 0.0).coerceAtLeast(0.0).safeFinite()
                 if (rawAmount <= 0.0) continue
 
+                val parsedAccount = parseAccountOrNull(obj.optString("account", ""))
                 val account = when (kind) {
-                    VoiceEntryKind.AEPS_WITHDRAWAL,
+                    VoiceEntryKind.AEPS_WITHDRAWAL -> {
+                        if (parsedAccount == LedgerAccount.DRAWER) LedgerAccount.DRAWER else LedgerAccount.AEPS_CASH
+                    }
                     VoiceEntryKind.DRAWER_DEPOSIT,
-                    VoiceEntryKind.DRAWER_WITHDRAWAL -> LedgerAccount.DRAWER
+                    VoiceEntryKind.DRAWER_WITHDRAWAL -> {
+                        if (parsedAccount == LedgerAccount.AEPS_CASH) LedgerAccount.AEPS_CASH else LedgerAccount.DRAWER
+                    }
                     VoiceEntryKind.BANK_DEPOSIT,
-                    VoiceEntryKind.BANK_WITHDRAWAL -> LedgerAccount.BANK
-                    else -> LedgerAccount.fromRaw(obj.optString("account", "DRAWER"))
+                    VoiceEntryKind.BANK_WITHDRAWAL -> {
+                        when (parsedAccount) {
+                            LedgerAccount.AEPS_BANK -> LedgerAccount.AEPS_BANK
+                            LedgerAccount.AEPS_CASH -> LedgerAccount.AEPS_CASH
+                            else -> LedgerAccount.BANK
+                        }
+                    }
+                    else -> parsedAccount ?: LedgerAccount.DRAWER
                 }
 
-                val targetRaw = obj.optString("targetAccount", "NONE").trim().uppercase()
+                val parsedTarget = parseAccountOrNull(obj.optString("targetAccount", ""))
                 val targetAccount = when (kind) {
-                    VoiceEntryKind.AEPS_WITHDRAWAL -> LedgerAccount.BANK
+                    VoiceEntryKind.AEPS_WITHDRAWAL -> LedgerAccount.AEPS_BANK
                     VoiceEntryKind.TRANSFER -> {
-                        if (targetRaw == "BANK" || targetRaw == "DRAWER") {
-                            val parsedTarget = LedgerAccount.fromRaw(targetRaw)
-                            if (parsedTarget == account) oppositeAccount(account) else parsedTarget
+                        if (parsedTarget != null && parsedTarget != account) {
+                            parsedTarget
                         } else {
-                            oppositeAccount(account)
+                            defaultOppositeAccount(account)
                         }
                     }
                     else -> null
@@ -173,7 +203,8 @@ object VoiceHisabParser {
                 }
 
                 val commission = obj.optDouble("commission", 0.0).coerceAtLeast(0.0).safeFinite()
-                val commissionAccount = LedgerAccount.fromRaw(obj.optString("commissionAccount", "DRAWER"))
+                val commissionAccount = parseAccountOrNull(obj.optString("commissionAccount", "DRAWER"))
+                    ?: LedgerAccount.DRAWER
                 val customerName = obj.optString("customerName", "").trim()
                 val title = obj.optString("title", "").trim().ifBlank { kind.displayLabel }
                 val notes = obj.optString("notes", "").trim()
@@ -208,63 +239,92 @@ object VoiceHisabParser {
     fun computeImpact(plan: VoiceHisabPlan, currentBalances: AccountBalances): VoicePlanImpact {
         var drawer = currentBalances.drawerBalance
         var bank = currentBalances.bankBalance
+        var aepsCash = currentBalances.aepsCashBalance
+        var aepsBank = currentBalances.aepsBankBalance
         var earning = 0.0
         var aeps = 0.0
         var debt = 0.0
+
+        fun addTo(account: LedgerAccount, delta: Double) {
+            when (account) {
+                LedgerAccount.DRAWER -> drawer += delta
+                LedgerAccount.BANK -> bank += delta
+                LedgerAccount.AEPS_CASH -> aepsCash += delta
+                LedgerAccount.AEPS_BANK -> aepsBank += delta
+            }
+        }
 
         val opening = plan.opening
         if (opening != null && opening.included) {
             if (opening.addOnTop) {
                 drawer += opening.drawerAmount
                 bank += opening.bankAmount
+                aepsCash += opening.aepsCashAmount
+                aepsBank += opening.aepsBankAmount
             } else {
                 drawer = opening.drawerAmount
                 bank = opening.bankAmount
+                aepsCash = opening.aepsCashAmount
+                aepsBank = opening.aepsBankAmount
             }
         }
 
         plan.entries.filter { it.included && it.amount > 0.0 }.forEach { entry ->
             when (entry.kind) {
                 VoiceEntryKind.SALE_EARNING -> {
-                    if (entry.account == LedgerAccount.DRAWER) drawer += entry.amount else bank += entry.amount
+                    addTo(entry.account, entry.amount)
                     earning += entry.amount
                 }
                 VoiceEntryKind.AEPS_WITHDRAWAL -> {
-                    drawer -= entry.amount
-                    bank += entry.amount
+                    val sourceCash = if (entry.account == LedgerAccount.DRAWER) LedgerAccount.DRAWER else LedgerAccount.AEPS_CASH
+                    addTo(sourceCash, -entry.amount)
+                    addTo(LedgerAccount.AEPS_BANK, entry.amount)
                     aeps += entry.amount
                     if (entry.commission > 0.0) {
-                        if (entry.commissionAccount == LedgerAccount.DRAWER) drawer += entry.commission else bank += entry.commission
+                        addTo(entry.commissionAccount, entry.commission)
                         earning += entry.commission
                     }
                 }
-                VoiceEntryKind.EXPENSE -> {
-                    if (entry.account == LedgerAccount.DRAWER) drawer -= entry.amount else bank -= entry.amount
+                VoiceEntryKind.EXPENSE -> addTo(entry.account, -entry.amount)
+                VoiceEntryKind.DRAWER_DEPOSIT -> {
+                    val acct = if (entry.account == LedgerAccount.AEPS_CASH) LedgerAccount.AEPS_CASH else LedgerAccount.DRAWER
+                    addTo(acct, entry.amount)
                 }
-                VoiceEntryKind.DRAWER_DEPOSIT -> drawer += entry.amount
-                VoiceEntryKind.DRAWER_WITHDRAWAL -> drawer -= entry.amount
-                VoiceEntryKind.BANK_DEPOSIT -> bank += entry.amount
-                VoiceEntryKind.BANK_WITHDRAWAL -> bank -= entry.amount
-                VoiceEntryKind.TRANSFER -> {
-                    val dest = entry.targetAccount ?: oppositeAccount(entry.account)
-                    if (entry.account == LedgerAccount.DRAWER) {
-                        drawer -= entry.amount
-                        if (dest == LedgerAccount.BANK) bank += entry.amount
-                    } else {
-                        bank -= entry.amount
-                        if (dest == LedgerAccount.DRAWER) drawer += entry.amount
+                VoiceEntryKind.DRAWER_WITHDRAWAL -> {
+                    val acct = if (entry.account == LedgerAccount.AEPS_CASH) LedgerAccount.AEPS_CASH else LedgerAccount.DRAWER
+                    addTo(acct, -entry.amount)
+                }
+                VoiceEntryKind.BANK_DEPOSIT -> {
+                    val acct = when (entry.account) {
+                        LedgerAccount.AEPS_BANK -> LedgerAccount.AEPS_BANK
+                        LedgerAccount.AEPS_CASH -> LedgerAccount.AEPS_CASH
+                        else -> LedgerAccount.BANK
                     }
+                    addTo(acct, entry.amount)
+                }
+                VoiceEntryKind.BANK_WITHDRAWAL -> {
+                    val acct = when (entry.account) {
+                        LedgerAccount.AEPS_BANK -> LedgerAccount.AEPS_BANK
+                        LedgerAccount.AEPS_CASH -> LedgerAccount.AEPS_CASH
+                        else -> LedgerAccount.BANK
+                    }
+                    addTo(acct, -entry.amount)
+                }
+                VoiceEntryKind.TRANSFER -> {
+                    val dest = entry.targetAccount?.takeIf { it != entry.account } ?: defaultOppositeAccount(entry.account)
+                    addTo(entry.account, -entry.amount)
+                    addTo(dest, entry.amount)
                 }
                 VoiceEntryKind.NOTE_EXCHANGE -> Unit
                 VoiceEntryKind.DEBT_GIVEN -> {
                     debt += entry.amount
                     if (entry.customerName.isBlank()) {
-                        if (entry.account == LedgerAccount.DRAWER) drawer -= entry.amount else bank -= entry.amount
+                        addTo(entry.account, -entry.amount)
                     }
                 }
                 VoiceEntryKind.DEBT_RECOVERED -> {
                     debt -= entry.amount
-                    if (entry.account == LedgerAccount.DRAWER) drawer += entry.amount else bank += entry.amount
+                    addTo(entry.account, entry.amount)
                 }
             }
         }
@@ -274,14 +334,28 @@ object VoiceHisabParser {
             drawerAfter = drawer,
             bankBefore = currentBalances.bankBalance,
             bankAfter = bank,
+            aepsCashBefore = currentBalances.aepsCashBalance,
+            aepsCashAfter = aepsCash,
+            aepsBankBefore = currentBalances.aepsBankBalance,
+            aepsBankAfter = aepsBank,
             earningDelta = earning,
             aepsDelta = aeps,
             debtDelta = debt
         )
     }
 
-    private fun oppositeAccount(account: LedgerAccount): LedgerAccount =
-        if (account == LedgerAccount.DRAWER) LedgerAccount.BANK else LedgerAccount.DRAWER
+    fun defaultOppositeAccount(account: LedgerAccount): LedgerAccount = when (account) {
+        LedgerAccount.DRAWER -> LedgerAccount.BANK
+        LedgerAccount.BANK -> LedgerAccount.DRAWER
+        LedgerAccount.AEPS_CASH -> LedgerAccount.DRAWER
+        LedgerAccount.AEPS_BANK -> LedgerAccount.BANK
+    }
+
+    private fun parseAccountOrNull(raw: String?): LedgerAccount? {
+        val clean = raw?.trim()?.uppercase().orEmpty()
+        return if (clean.isBlank() || clean == "NONE") null
+        else LedgerAccount.entries.firstOrNull { it.name == clean }
+    }
 
     private fun Double.safeFinite(): Double = if (this.isFinite()) this else 0.0
 }

@@ -383,7 +383,7 @@ class HisabRepository(
                 MoneyFlowType.BANK_DEPOSIT -> "Added to bank / UPI"
                 MoneyFlowType.BANK_WITHDRAWAL -> "Withdrawn from bank"
                 MoneyFlowType.TRANSFER -> {
-                    val dest = targetAccount ?: if (account == LedgerAccount.DRAWER) LedgerAccount.BANK else LedgerAccount.DRAWER
+                    val dest = targetAccount ?: com.example.util.HisabAnalyticsEngine.defaultOppositeAccount(account)
                     "Transfer ${account.shortLabel} → ${dest.shortLabel}"
                 }
                 MoneyFlowType.NOTE_EXCHANGE -> "Changed ${BarcodeAndReceiptUtils.formatRupees(safeTendered)} note"
@@ -398,9 +398,11 @@ class HisabRepository(
                 userId = userId,
                 flowType = flowType.name,
                 account = account.name,
-                targetAccount = if (flowType == MoneyFlowType.TRANSFER || flowType == MoneyFlowType.AEPS_WITHDRAWAL) {
-                    (targetAccount ?: if (account == LedgerAccount.DRAWER) LedgerAccount.BANK else LedgerAccount.DRAWER).name
-                } else null,
+                targetAccount = when (flowType) {
+                    MoneyFlowType.TRANSFER -> (targetAccount ?: com.example.util.HisabAnalyticsEngine.defaultOppositeAccount(account)).name
+                    MoneyFlowType.AEPS_WITHDRAWAL -> LedgerAccount.AEPS_BANK.name
+                    else -> null
+                },
                 amount = safeAmount,
                 cashTendered = safeTendered,
                 changeReturned = safeChange,
@@ -432,6 +434,7 @@ class HisabRepository(
         commissionAccount: LedgerAccount,
         customerName: String,
         notes: String,
+        sourceCashAccount: LedgerAccount = LedgerAccount.AEPS_CASH,
         occurredAtMillis: Long = System.currentTimeMillis()
     ): Result<MoneyLedgerEntry> {
         return try {
@@ -441,6 +444,11 @@ class HisabRepository(
             val cleanCustomer = customerName.trim().take(80)
             val key = UUID.randomUUID().toString()
             val fmt = BarcodeAndReceiptUtils::formatRupees
+            val cashSource = if (sourceCashAccount == LedgerAccount.DRAWER) {
+                LedgerAccount.DRAWER
+            } else {
+                LedgerAccount.AEPS_CASH
+            }
 
             val displayTitle = if (cleanCustomer.isNotBlank()) {
                 "AEPS Withdrawal • $cleanCustomer"
@@ -448,7 +456,7 @@ class HisabRepository(
                 "AEPS Cash Withdrawal"
             }
             val displayNotes = buildString {
-                append("Cash given from Drawer → Credited to Online / AEPS")
+                append("${cashSource.shortLabel} out → AEPS Bank in")
                 if (safeFee > 0.0) append(" • Fee ${fmt(safeFee)} in ${commissionAccount.shortLabel}")
                 val extra = notes.trim()
                 if (extra.isNotBlank()) append(" • $extra")
@@ -458,8 +466,8 @@ class HisabRepository(
                 id = "${com.example.util.HisabAnalyticsEngine.AEPS_ID_PREFIX}$key",
                 userId = userId,
                 flowType = MoneyFlowType.AEPS_WITHDRAWAL.name,
-                account = LedgerAccount.DRAWER.name,
-                targetAccount = LedgerAccount.BANK.name,
+                account = cashSource.name,
+                targetAccount = LedgerAccount.AEPS_BANK.name,
                 amount = safeAmount,
                 cashTendered = 0.0,
                 changeReturned = 0.0,
@@ -523,109 +531,121 @@ class HisabRepository(
         currentBank: Double,
         addOnTop: Boolean,
         note: String,
+        targetAepsCash: Double = 0.0,
+        targetAepsBank: Double = 0.0,
+        currentAepsCash: Double = 0.0,
+        currentAepsBank: Double = 0.0,
         nowMillis: Long = System.currentTimeMillis()
     ): Result<Unit> {
         return try {
             require(targetDrawer.isFinite() && targetDrawer >= 0.0) { "Enter a valid Drawer cash amount (₹0 or more)." }
-            require(targetBank.isFinite() && targetBank >= 0.0) { "Enter a valid Online / Bank / AEPS amount (₹0 or more)." }
+            require(targetBank.isFinite() && targetBank >= 0.0) { "Enter a valid My Bank amount (₹0 or more)." }
+            require(targetAepsCash.isFinite() && targetAepsCash >= 0.0) { "Enter a valid AEPS Cash amount (₹0 or more)." }
+            require(targetAepsBank.isFinite() && targetAepsBank >= 0.0) { "Enter a valid AEPS Bank amount (₹0 or more)." }
 
             val safeTargetDrawer = roundTwo(targetDrawer)
             val safeTargetBank = roundTwo(targetBank)
+            val safeTargetAepsCash = roundTwo(targetAepsCash)
+            val safeTargetAepsBank = roundTwo(targetAepsBank)
+
             val finalOpeningDrawer = if (addOnTop) roundTwo(currentDrawer + safeTargetDrawer) else safeTargetDrawer
             val finalOpeningBank = if (addOnTop) roundTwo(currentBank + safeTargetBank) else safeTargetBank
+            val finalOpeningAepsCash = if (addOnTop) roundTwo(currentAepsCash + safeTargetAepsCash) else safeTargetAepsCash
+            val finalOpeningAepsBank = if (addOnTop) roundTwo(currentAepsBank + safeTargetAepsBank) else safeTargetAepsBank
+
             val deltaDrawer = if (addOnTop) safeTargetDrawer else roundTwo(safeTargetDrawer - currentDrawer)
             val deltaBank = if (addOnTop) safeTargetBank else roundTwo(safeTargetBank - currentBank)
+            val deltaAepsCash = if (addOnTop) safeTargetAepsCash else roundTwo(safeTargetAepsCash - currentAepsCash)
+            val deltaAepsBank = if (addOnTop) safeTargetAepsBank else roundTwo(safeTargetAepsBank - currentAepsBank)
 
-            val tag = com.example.util.HisabAnalyticsEngine.formatDayOpenTag(finalOpeningDrawer, finalOpeningBank)
+            val tag = com.example.util.HisabAnalyticsEngine.formatDayOpenTag(
+                drawerOpening = finalOpeningDrawer,
+                bankOpening = finalOpeningBank,
+                aepsCashOpening = finalOpeningAepsCash,
+                aepsBankOpening = finalOpeningAepsBank
+            )
             val cleanNote = note.trim().take(160)
             val taggedNote = if (cleanNote.isNotBlank()) "$cleanNote $tag" else "Morning opening check $tag"
             val fmt = BarcodeAndReceiptUtils::formatRupees
             val dayKey = java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.US).format(java.util.Date(nowMillis))
             val entries = mutableListOf<MoneyLedgerEntryEntity>()
 
-            if (deltaDrawer > 0.01) {
-                entries.add(
-                    MoneyLedgerEntryEntity(
-                        id = if (addOnTop) "mled_open_add_d_${UUID.randomUUID()}" else "mled_open_${dayKey}_drawer_${UUID.randomUUID().toString().take(6)}",
-                        userId = userId,
-                        flowType = if (addOnTop) MoneyFlowType.DRAWER_DEPOSIT.name else MoneyFlowType.OPENING_BALANCE.name,
-                        account = LedgerAccount.DRAWER.name,
-                        targetAccount = null,
-                        amount = deltaDrawer,
-                        cashTendered = 0.0,
-                        changeReturned = 0.0,
-                        countsAsEarning = false,
-                        title = if (addOnTop) "Morning Cash Brought to Shop" else "Morning Drawer Opening Cash",
-                        notes = taggedNote,
-                        customerId = null,
-                        customerName = "",
-                        billId = null,
-                        occurredAtMillis = nowMillis
+            fun addAccountDelta(
+                account: LedgerAccount,
+                delta: Double,
+                finalTarget: Double,
+                addTitle: String,
+                openTitle: String,
+                adjTitle: String,
+                suffix: String,
+                tsOffset: Long,
+                depositType: MoneyFlowType,
+                withdrawType: MoneyFlowType
+            ) {
+                if (delta > 0.01) {
+                    entries.add(
+                        MoneyLedgerEntryEntity(
+                            id = if (addOnTop) "mled_open_add_${suffix}_${UUID.randomUUID()}"
+                            else "mled_open_${dayKey}_${suffix}_${UUID.randomUUID().toString().take(6)}",
+                            userId = userId,
+                            flowType = if (addOnTop) depositType.name else MoneyFlowType.OPENING_BALANCE.name,
+                            account = account.name,
+                            targetAccount = null,
+                            amount = delta,
+                            cashTendered = 0.0,
+                            changeReturned = 0.0,
+                            countsAsEarning = false,
+                            title = if (addOnTop) addTitle else openTitle,
+                            notes = taggedNote,
+                            customerId = null,
+                            customerName = "",
+                            billId = null,
+                            occurredAtMillis = nowMillis + tsOffset
+                        )
                     )
-                )
-            } else if (deltaDrawer < -0.01) {
-                entries.add(
-                    MoneyLedgerEntryEntity(
-                        id = "mled_open_${dayKey}_drawer_${UUID.randomUUID().toString().take(6)}",
-                        userId = userId,
-                        flowType = MoneyFlowType.DRAWER_WITHDRAWAL.name,
-                        account = LedgerAccount.DRAWER.name,
-                        targetAccount = null,
-                        amount = roundTwo(kotlin.math.abs(deltaDrawer)),
-                        cashTendered = 0.0,
-                        changeReturned = 0.0,
-                        countsAsEarning = false,
-                        title = "Morning Drawer Adjustment (to ${fmt(finalOpeningDrawer)})",
-                        notes = taggedNote,
-                        customerId = null,
-                        customerName = "",
-                        billId = null,
-                        occurredAtMillis = nowMillis
+                } else if (delta < -0.01) {
+                    entries.add(
+                        MoneyLedgerEntryEntity(
+                            id = "mled_open_${dayKey}_${suffix}_${UUID.randomUUID().toString().take(6)}",
+                            userId = userId,
+                            flowType = withdrawType.name,
+                            account = account.name,
+                            targetAccount = null,
+                            amount = roundTwo(kotlin.math.abs(delta)),
+                            cashTendered = 0.0,
+                            changeReturned = 0.0,
+                            countsAsEarning = false,
+                            title = "$adjTitle (to ${fmt(finalTarget)})",
+                            notes = taggedNote,
+                            customerId = null,
+                            customerName = "",
+                            billId = null,
+                            occurredAtMillis = nowMillis + tsOffset
+                        )
                     )
-                )
+                }
             }
 
-            if (deltaBank > 0.01) {
-                entries.add(
-                    MoneyLedgerEntryEntity(
-                        id = if (addOnTop) "mled_open_add_b_${UUID.randomUUID()}" else "mled_open_${dayKey}_bank_${UUID.randomUUID().toString().take(6)}",
-                        userId = userId,
-                        flowType = if (addOnTop) MoneyFlowType.BANK_DEPOSIT.name else MoneyFlowType.OPENING_BALANCE.name,
-                        account = LedgerAccount.BANK.name,
-                        targetAccount = null,
-                        amount = deltaBank,
-                        cashTendered = 0.0,
-                        changeReturned = 0.0,
-                        countsAsEarning = false,
-                        title = if (addOnTop) "Morning Online / AEPS Added" else "Morning Online / AEPS Opening",
-                        notes = taggedNote,
-                        customerId = null,
-                        customerName = "",
-                        billId = null,
-                        occurredAtMillis = nowMillis + 1L
-                    )
-                )
-            } else if (deltaBank < -0.01) {
-                entries.add(
-                    MoneyLedgerEntryEntity(
-                        id = "mled_open_${dayKey}_bank_${UUID.randomUUID().toString().take(6)}",
-                        userId = userId,
-                        flowType = MoneyFlowType.BANK_WITHDRAWAL.name,
-                        account = LedgerAccount.BANK.name,
-                        targetAccount = null,
-                        amount = roundTwo(kotlin.math.abs(deltaBank)),
-                        cashTendered = 0.0,
-                        changeReturned = 0.0,
-                        countsAsEarning = false,
-                        title = "Morning Online / AEPS Adjustment (to ${fmt(finalOpeningBank)})",
-                        notes = taggedNote,
-                        customerId = null,
-                        customerName = "",
-                        billId = null,
-                        occurredAtMillis = nowMillis + 1L
-                    )
-                )
-            }
+            addAccountDelta(
+                LedgerAccount.DRAWER, deltaDrawer, finalOpeningDrawer,
+                "Morning Cash Brought to Drawer", "Morning Drawer Opening", "Morning Drawer Adjustment",
+                "drawer", 0L, MoneyFlowType.DRAWER_DEPOSIT, MoneyFlowType.DRAWER_WITHDRAWAL
+            )
+            addAccountDelta(
+                LedgerAccount.BANK, deltaBank, finalOpeningBank,
+                "Morning Added to My Bank", "Morning My Bank Opening", "Morning My Bank Adjustment",
+                "bank", 1L, MoneyFlowType.BANK_DEPOSIT, MoneyFlowType.BANK_WITHDRAWAL
+            )
+            addAccountDelta(
+                LedgerAccount.AEPS_CASH, deltaAepsCash, finalOpeningAepsCash,
+                "Morning AEPS Cash Brought", "Morning AEPS Cash Opening", "Morning AEPS Cash Adjustment",
+                "aeps_cash", 2L, MoneyFlowType.DRAWER_DEPOSIT, MoneyFlowType.DRAWER_WITHDRAWAL
+            )
+            addAccountDelta(
+                LedgerAccount.AEPS_BANK, deltaAepsBank, finalOpeningAepsBank,
+                "Morning AEPS Bank Added", "Morning AEPS Bank Opening", "Morning AEPS Bank Adjustment",
+                "aeps_bank", 3L, MoneyFlowType.BANK_DEPOSIT, MoneyFlowType.BANK_WITHDRAWAL
+            )
 
             // If balances already matched exactly, record a clean ₹0 morning confirmation marker
             // so the dashboard knows today's opening check is complete without altering balances!
@@ -642,7 +662,7 @@ class HisabRepository(
                         changeReturned = 0.0,
                         countsAsEarning = false,
                         title = "Morning Balance Confirmed",
-                        notes = "Drawer ${fmt(finalOpeningDrawer)} • Online ${fmt(finalOpeningBank)} $tag",
+                        notes = "Drawer ${fmt(finalOpeningDrawer)} • My Bank ${fmt(finalOpeningBank)} • AEPS Cash ${fmt(finalOpeningAepsCash)} • AEPS Bank ${fmt(finalOpeningAepsBank)} $tag",
                         customerId = null,
                         customerName = "",
                         billId = null,

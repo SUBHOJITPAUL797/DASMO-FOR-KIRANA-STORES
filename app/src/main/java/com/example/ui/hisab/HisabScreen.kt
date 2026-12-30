@@ -139,17 +139,23 @@ private enum class CustomerFilter(val label: String) {
 private enum class MoneyFilter(val label: String) {
     ALL("All"),
     DRAWER("Drawer"),
-    BANK("Online / AEPS"),
-    AEPS("AEPS Only"),
+    BANK("My Bank"),
+    AEPS("AEPS"),
     CHANGE("Change")
 }
 
 private val BankBlue = Color(0xFF2563EB)
 private val BankBlueContainer = Color(0xFFEFF6FF)
+private val AepsTeal = Color(0xFF0F766E)
+private val AepsTealContainer = Color(0xFFCCFBF1)
+private val AepsIndigo = Color(0xFF4F46E5)
+private val AepsIndigoContainer = Color(0xFFEEF2FF)
 private val HeroDeepNavy = Color(0xFF151922)
 private val HeroCardSlate = Color(0xFF242B3A)
 private val HeroGoldText = Color(0xFFFCD34D)
 private val HeroBlueText = Color(0xFF93C5FD)
+private val HeroTealText = Color(0xFF5EEAD4)
+private val HeroIndigoText = Color(0xFFA5B4FC)
 private val HeroMintText = Color(0xFF6EE7B7)
 private val HeroRoseText = Color(0xFFFCA5A5)
 
@@ -239,6 +245,8 @@ fun HisabScreen(
                 MoneyFilter.DRAWER -> entry.account == LedgerAccount.DRAWER || entry.targetAccount == LedgerAccount.DRAWER
                 MoneyFilter.BANK -> entry.account == LedgerAccount.BANK || entry.targetAccount == LedgerAccount.BANK
                 MoneyFilter.AEPS -> entry.flowType == MoneyFlowType.AEPS_WITHDRAWAL ||
+                    entry.account.isAeps ||
+                    entry.targetAccount?.isAeps == true ||
                     entry.id.startsWith(HisabAnalyticsEngine.AEPS_FEE_ID_PREFIX)
                 MoneyFilter.CHANGE -> entry.changeReturned > 0.01 || entry.flowType == MoneyFlowType.NOTE_EXCHANGE
             }
@@ -398,6 +406,7 @@ fun HisabScreen(
                     balances = balances,
                     onTapDrawer = { activeTab = 2; moneyFilter = MoneyFilter.DRAWER },
                     onTapBank = { activeTab = 2; moneyFilter = MoneyFilter.BANK },
+                    onTapAeps = { activeTab = 2; moneyFilter = MoneyFilter.AEPS },
                     onTapUdhaar = { activeTab = 1; customerFilter = CustomerFilter.PENDING }
                 )
             }
@@ -617,7 +626,7 @@ fun HisabScreen(
                             iconTint = EmeraldGreen,
                             iconBg = EmeraldContainer,
                             title = "No Cashbook Entries Yet",
-                            subtitle = "Start your day with Drawer cash (e.g. ₹15,500) & Online/AEPS balance, record AEPS withdrawals, or log sales with ₹500 → ₹200 change.",
+                            subtitle = "Start your day by entering Shop Drawer, My Bank, AEPS Cash & AEPS Bank separately — then log sales, change, or AEPS withdrawals.",
                             buttonLabel = "Start My Day (Opening)",
                             onAction = onOpenDailyOpening
                         )
@@ -664,6 +673,7 @@ private fun HisabHeroBalanceCard(
     balances: AccountBalances,
     onTapDrawer: () -> Unit,
     onTapBank: () -> Unit,
+    onTapAeps: () -> Unit,
     onTapUdhaar: () -> Unit
 ) {
     val fmt = BarcodeAndReceiptUtils::formatRupees
@@ -700,9 +710,9 @@ private fun HisabHeroBalanceCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(18.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Top balance line + Today Earned badge
+            // Top balance line (Shop ONLY — excludes AEPS!) + Today Earned badge
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -710,14 +720,14 @@ private fun HisabHeroBalanceCard(
             ) {
                 Column(
                     modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
                 ) {
                     Text(
-                        text = "TOTAL CASH + BANK",
+                        text = "SHOP MONEY (EXCL. AEPS)",
                         style = MaterialTheme.typography.labelMedium,
                         fontFamily = PlusJakartaFontFamily,
                         letterSpacing = 0.8.sp,
-                        color = Color.White.copy(alpha = 0.68f)
+                        color = Color.White.copy(alpha = 0.7f)
                     )
                     Text(
                         text = fmt(balances.totalCashAndBank),
@@ -756,7 +766,7 @@ private fun HisabHeroBalanceCard(
                 }
             }
 
-            // Roomy 2-column Drawer & Bank Split (no truncation!)
+            // Shop Money Row: Cash Drawer & My Bank / UPI (strictly NO AEPS!)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -771,13 +781,104 @@ private fun HisabHeroBalanceCard(
                 )
                 HeroAccountTile(
                     icon = Icons.Rounded.AccountBalance,
-                    label = "Online / AEPS",
+                    label = "My Bank / UPI",
                     value = fmt(balances.bankBalance),
                     accent = HeroBlueText,
                     modifier = Modifier.weight(1f),
                     onClick = onTapBank
                 )
             }
+
+            // Dedicated Separate AEPS / EPS Pool Section
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = AepsTeal.copy(alpha = 0.16f),
+                border = BorderStroke(1.dp, HeroTealText.copy(alpha = 0.28f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .clickable(onClick = onTapAeps)
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Fingerprint,
+                                contentDescription = null,
+                                tint = HeroTealText,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "AEPS / EPS POOL (SEPARATE)",
+                                fontSize = 10.sp,
+                                fontFamily = PlusJakartaFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 0.7.sp,
+                                color = HeroTealText
+                            )
+                        }
+                        Text(
+                            text = "Pool ${fmt(balances.totalAepsPool)}",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "AEPS Cash",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color.White.copy(alpha = 0.7f),
+                                maxLines = 1
+                            )
+                            Text(
+                                text = fmt(balances.aepsCashBalance),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = HeroTealText,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "AEPS Bank",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color.White.copy(alpha = 0.7f),
+                                maxLines = 1
+                            )
+                            Text(
+                                text = fmt(balances.aepsBankBalance),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = HeroIndigoText,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+
+            Text(
+                text = "All 4 accounts combined: ${fmt(balances.totalAllFunds)}",
+                style = MaterialTheme.typography.bodySmall,
+                color = Color.White.copy(alpha = 0.58f)
+            )
 
             // Full-width Pending Udhaar clickable strip
             Surface(
@@ -928,7 +1029,7 @@ private fun DailyOpeningCard(
                             color = OnSaffronContainer
                         )
                         Text(
-                            text = "Speak or enter morning Drawer & Online / AEPS balance",
+                            text = "Speak or enter Drawer, My Bank, AEPS Cash & AEPS Bank separately",
                             style = MaterialTheme.typography.bodySmall,
                             color = OnSaffronContainer.copy(alpha = 0.85f),
                             maxLines = 2,
@@ -1034,10 +1135,29 @@ private fun DailyOpeningCard(
                         modifier = Modifier.weight(1f)
                     )
                     MiniMetricTile(
-                        label = "Open Online",
+                        label = "Open My Bank",
                         value = fmt(balances.todayOpeningBank ?: 0.0),
                         sub = "Now ${fmt(balances.bankBalance)}",
                         accent = BankBlue,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    MiniMetricTile(
+                        label = "Open AEPS Cash",
+                        value = fmt(balances.todayOpeningAepsCash ?: 0.0),
+                        sub = "Now ${fmt(balances.aepsCashBalance)}",
+                        accent = AepsTeal,
+                        modifier = Modifier.weight(1f)
+                    )
+                    MiniMetricTile(
+                        label = "Open AEPS Bank",
+                        value = fmt(balances.todayOpeningAepsBank ?: 0.0),
+                        sub = "Now ${fmt(balances.aepsBankBalance)}",
+                        accent = AepsIndigo,
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -1047,10 +1167,10 @@ private fun DailyOpeningCard(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     MiniMetricTile(
-                        label = "AEPS Cash Given",
+                        label = "AEPS Given Today",
                         value = fmt(balances.todayAepsGiven),
                         sub = "${balances.todayAepsCount}x • Fee ${fmt(balances.todayAepsCommission)}",
-                        accent = BankBlue,
+                        accent = AepsTeal,
                         modifier = Modifier.weight(1f)
                     )
                     MiniMetricTile(
@@ -1368,7 +1488,7 @@ private fun SmartAskCard(
             "AEPS" to "AEPS today",
             "Opening" to "Today opening",
             "Drawer" to "Cash in drawer",
-            "Online/Bank" to "Bank balance",
+            "My Bank" to "Bank balance",
             "Total Money" to "Total money",
             "Who to Call" to "Who to call today"
         )
@@ -1437,7 +1557,7 @@ private fun SmartAskCard(
                     },
                     placeholder = {
                         Text(
-                            "e.g. today income, yesterday, Ramesh...",
+                            "e.g. today income, drawer, my bank, AEPS...",
                             style = MaterialTheme.typography.bodyMedium,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -1539,8 +1659,21 @@ private fun SmartAskCard(
                 }
             }
 
-            // Live Answer Highlight Card directly below input + chips with animated pulse!
-            Surface(
+            // Live Answer Highlight Card directly below input (hidden until user asks!)
+            if (smartAnswer.question.isBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "Ask anything or tap a quick button above to see live earnings, Drawer, My Bank, AEPS pool, or pending customer reminders.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(12.dp)
+                    )
+                }
+            } else Surface(
                 shape = RoundedCornerShape(16.dp),
                 color = accentBg.copy(alpha = if (pulsing) 0.95f else 0.62f),
                 border = BorderStroke(
@@ -2157,11 +2290,80 @@ private fun CashbookSummaryStrip(
                 ) {
                     Icon(Icons.Rounded.AccountBalance, contentDescription = null, tint = BankBlue, modifier = Modifier.size(20.dp))
                     Column {
-                        Text("Online / AEPS", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("My Bank (No AEPS)", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(
                             BarcodeAndReceiptUtils.formatRupees(balances.bankBalance),
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = if (selectedFilter == MoneyFilter.AEPS) AepsTealContainer else MaterialTheme.colorScheme.surface,
+                border = BorderStroke(
+                    1.dp,
+                    if (selectedFilter == MoneyFilter.AEPS) AepsTeal.copy(alpha = 0.5f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)
+                ),
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 56.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable {
+                        onSelectFilter(if (selectedFilter == MoneyFilter.AEPS) MoneyFilter.ALL else MoneyFilter.AEPS)
+                    }
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(Icons.Rounded.Fingerprint, contentDescription = null, tint = AepsTeal, modifier = Modifier.size(20.dp))
+                    Column {
+                        Text("AEPS Cash", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(
+                            BarcodeAndReceiptUtils.formatRupees(balances.aepsCashBalance),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = AepsTeal
+                        )
+                    }
+                }
+            }
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = if (selectedFilter == MoneyFilter.AEPS) AepsIndigoContainer else MaterialTheme.colorScheme.surface,
+                border = BorderStroke(
+                    1.dp,
+                    if (selectedFilter == MoneyFilter.AEPS) AepsIndigo.copy(alpha = 0.5f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)
+                ),
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 56.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable {
+                        onSelectFilter(if (selectedFilter == MoneyFilter.AEPS) MoneyFilter.ALL else MoneyFilter.AEPS)
+                    }
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(Icons.Rounded.AccountBalance, contentDescription = null, tint = AepsIndigo, modifier = Modifier.size(20.dp))
+                    Column {
+                        Text("AEPS Bank", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(
+                            BarcodeAndReceiptUtils.formatRupees(balances.aepsBankBalance),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = AepsIndigo
                         )
                     }
                 }
@@ -2566,10 +2768,25 @@ private fun MoneyLedgerCard(
                     overflow = TextOverflow.Ellipsis
                 )
                 val acctLabel = when {
-                    entry.flowType == MoneyFlowType.AEPS_WITHDRAWAL -> "Drawer → AEPS"
+                    entry.flowType == MoneyFlowType.AEPS_WITHDRAWAL -> {
+                        val src = if (entry.account == LedgerAccount.DRAWER) "Drawer" else "AEPS Cash"
+                        "$src → AEPS Bank"
+                    }
                     entry.flowType == MoneyFlowType.TRANSFER && entry.targetAccount != null ->
                         "${entry.account.shortLabel} → ${entry.targetAccount.shortLabel}"
                     else -> entry.account.shortLabel
+                }
+                val badgeBg = when (entry.account) {
+                    LedgerAccount.BANK -> BankBlueContainer
+                    LedgerAccount.AEPS_CASH -> AepsTealContainer
+                    LedgerAccount.AEPS_BANK -> AepsIndigoContainer
+                    LedgerAccount.DRAWER -> MaterialTheme.colorScheme.surfaceVariant
+                }
+                val badgeFg = when (entry.account) {
+                    LedgerAccount.BANK -> BankBlue
+                    LedgerAccount.AEPS_CASH -> AepsTeal
+                    LedgerAccount.AEPS_BANK -> AepsIndigo
+                    LedgerAccount.DRAWER -> MaterialTheme.colorScheme.onSurfaceVariant
                 }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -2577,14 +2794,14 @@ private fun MoneyLedgerCard(
                 ) {
                     Surface(
                         shape = RoundedCornerShape(6.dp),
-                        color = if (entry.account == LedgerAccount.BANK) BankBlueContainer else MaterialTheme.colorScheme.surfaceVariant
+                        color = badgeBg
                     ) {
                         Text(
                             text = acctLabel,
                             fontSize = 10.sp,
                             fontFamily = PlusJakartaFontFamily,
                             fontWeight = FontWeight.Bold,
-                            color = if (entry.account == LedgerAccount.BANK) BankBlue else MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = badgeFg,
                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                         )
                     }

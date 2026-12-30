@@ -67,7 +67,7 @@ class HisabViewModel(
     private val _selectedPeriod = MutableStateFlow(EarningsPeriod.TODAY)
     val selectedPeriod: StateFlow<EarningsPeriod> = _selectedPeriod.asStateFlow()
 
-    private val _lastQuestion = MutableStateFlow("How much did I earn today?")
+    private val _lastQuestion = MutableStateFlow("")
     val lastQuestion: StateFlow<String> = _lastQuestion.asStateFlow()
 
     private val _answerPulse = MutableStateFlow(0)
@@ -151,7 +151,7 @@ class HisabViewModel(
         viewModelScope,
         SharingStarted.WhileSubscribed(5000L),
         HisabAnalyticsEngine.answerQuestion(
-            "How much did I earn today?",
+            "",
             emptyList(),
             emptyList(),
             emptyList(),
@@ -368,6 +368,7 @@ class HisabViewModel(
         commissionAccount: LedgerAccount,
         customerName: String,
         notes: String,
+        sourceCashAccount: LedgerAccount = LedgerAccount.AEPS_CASH,
         occurredAtMillis: Long = System.currentTimeMillis(),
         onSaved: () -> Unit = {}
     ) {
@@ -379,6 +380,7 @@ class HisabViewModel(
                 commissionAccount = commissionAccount,
                 customerName = customerName,
                 notes = notes,
+                sourceCashAccount = sourceCashAccount,
                 occurredAtMillis = occurredAtMillis
             )
             res.onSuccess {
@@ -397,6 +399,10 @@ class HisabViewModel(
         currentBank: Double,
         addOnTop: Boolean,
         note: String,
+        targetAepsCash: Double = 0.0,
+        targetAepsBank: Double = 0.0,
+        currentAepsCash: Double = 0.0,
+        currentAepsBank: Double = 0.0,
         onSaved: () -> Unit = {}
     ) {
         viewModelScope.launch {
@@ -407,12 +413,16 @@ class HisabViewModel(
                 currentDrawer = currentDrawer,
                 currentBank = currentBank,
                 addOnTop = addOnTop,
-                note = note
+                note = note,
+                targetAepsCash = targetAepsCash,
+                targetAepsBank = targetAepsBank,
+                currentAepsCash = currentAepsCash,
+                currentAepsBank = currentAepsBank
             )
             res.onSuccess {
                 onSaved()
                 _events.emit(
-                    if (addOnTop) "Morning cash & online balance added!" else "Today's opening balance updated!"
+                    if (addOnTop) "Morning balances added!" else "Today's opening balances updated!"
                 )
             }.onFailure { err ->
                 _events.emit(err.localizedMessage ?: "Could not save opening balance")
@@ -441,6 +451,8 @@ class HisabViewModel(
             val now = System.currentTimeMillis()
             var runningDrawer = accountBalances.value.drawerBalance
             var runningBank = accountBalances.value.bankBalance
+            var runningAepsCash = accountBalances.value.aepsCashBalance
+            var runningAepsBank = accountBalances.value.aepsBankBalance
 
             val opening = plan.opening
             if (opening != null && opening.included) {
@@ -451,16 +463,24 @@ class HisabViewModel(
                     currentDrawer = runningDrawer,
                     currentBank = runningBank,
                     addOnTop = opening.addOnTop,
-                    note = opening.note.ifBlank { "Morning opening (Voice AI)" }
+                    note = opening.note.ifBlank { "Morning opening (Voice AI)" },
+                    targetAepsCash = opening.aepsCashAmount,
+                    targetAepsBank = opening.aepsBankAmount,
+                    currentAepsCash = runningAepsCash,
+                    currentAepsBank = runningAepsBank
                 )
                 if (res.isSuccess) {
                     savedCount++
                     if (opening.addOnTop) {
                         runningDrawer += opening.drawerAmount
                         runningBank += opening.bankAmount
+                        runningAepsCash += opening.aepsCashAmount
+                        runningAepsBank += opening.aepsBankAmount
                     } else {
                         runningDrawer = opening.drawerAmount
                         runningBank = opening.bankAmount
+                        runningAepsCash = opening.aepsCashAmount
+                        runningAepsBank = opening.aepsBankAmount
                     }
                 } else {
                     failedCount++
@@ -503,6 +523,7 @@ class HisabViewModel(
                         commissionAccount = draft.commissionAccount,
                         customerName = draft.customerName,
                         notes = draft.notes.ifBlank { "Added via AI Voice" },
+                        sourceCashAccount = if (draft.account == LedgerAccount.DRAWER) LedgerAccount.DRAWER else LedgerAccount.AEPS_CASH,
                         occurredAtMillis = ts
                     )
 

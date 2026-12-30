@@ -155,7 +155,7 @@ class HisabAnalyticsEngineTest {
         assertTrue(drawerAns.headlineValue.contains("900"))
 
         val bankAns = HisabAnalyticsEngine.answerQuestion("Bank balance?", emptyList(), moneyEntries, txs, summaries, balances, now)
-        assertEquals("BANK / UPI BALANCE", bankAns.headlineLabel)
+        assertEquals("MY BANK / UPI (EXCL. AEPS)", bankAns.headlineLabel)
         assertTrue(bankAns.headlineValue.contains("1,200") || bankAns.headlineValue.contains("1200"))
 
         val oweAns = HisabAnalyticsEngine.answerQuestion("Who owes me?", emptyList(), moneyEntries, txs, summaries, balances, now)
@@ -252,7 +252,7 @@ class HisabAnalyticsEngineTest {
         assertEquals(1000.0, balances.bankBalance, 0.001)
 
         val totalAns = HisabAnalyticsEngine.answerQuestion("What is my total money?", emptyList(), money, txs, summaries, balances, now)
-        assertEquals("TOTAL CASH + BANK IN HAND", totalAns.headlineLabel)
+        assertEquals("ALL MONEY (SHOP + AEPS)", totalAns.headlineLabel)
         assertTrue(totalAns.headlineValue.contains("1,300") || totalAns.headlineValue.contains("1300"))
 
         val changeWeekAns = HisabAnalyticsEngine.answerQuestion("Change given this week?", emptyList(), money, txs, summaries, balances, now)
@@ -260,7 +260,7 @@ class HisabAnalyticsEngineTest {
         assertTrue(changeWeekAns.headlineValue.contains("200"))
 
         val bankWeekAns = HisabAnalyticsEngine.answerQuestion("Bank deposit this week?", emptyList(), money, txs, summaries, balances, now)
-        assertEquals("BANK / UPI BALANCE", bankWeekAns.headlineLabel)
+        assertEquals("MY BANK / UPI (EXCL. AEPS)", bankWeekAns.headlineLabel)
         assertTrue(bankWeekAns.summary.contains("This Week"))
     }
 
@@ -322,36 +322,53 @@ class HisabAnalyticsEngineTest {
             set(Calendar.MILLISECOND, 0)
         }.timeInMillis
 
-        val openTag = HisabAnalyticsEngine.formatDayOpenTag(15500.0, 5000.0)
+        val openTag = HisabAnalyticsEngine.formatDayOpenTag(
+            drawerOpening = 8050.0,
+            bankOpening = 6000.0,
+            aepsCashOpening = 15500.0,
+            aepsBankOpening = 4000.0
+        )
         val money = listOf(
-            // Morning opening: ₹15,500 cash in drawer + ₹5,000 in Online / AEPS
+            // Morning opening across all 4 SEPARATE accounts
             MoneyLedgerEntry(
                 id = "mled_open_d", userId = "u1", flowType = MoneyFlowType.OPENING_BALANCE,
-                account = LedgerAccount.DRAWER, amount = 15500.0, countsAsEarning = false,
-                title = "Morning Drawer Opening Cash", notes = "Morning opening check $openTag",
+                account = LedgerAccount.DRAWER, amount = 8050.0, countsAsEarning = false,
+                title = "Morning Drawer Opening", notes = "Morning opening $openTag",
                 occurredAtMillis = now
             ),
             MoneyLedgerEntry(
                 id = "mled_open_b", userId = "u1", flowType = MoneyFlowType.OPENING_BALANCE,
-                account = LedgerAccount.BANK, amount = 5000.0, countsAsEarning = false,
-                title = "Morning Online / AEPS Opening", notes = "Morning opening check $openTag",
+                account = LedgerAccount.BANK, amount = 6000.0, countsAsEarning = false,
+                title = "Morning My Bank Opening", notes = "Morning opening $openTag",
                 occurredAtMillis = now + 1L
             ),
-            // Customer AEPS withdrawal: ₹2,000 cash given from Drawer, credited to Online/AEPS + ₹20 fee in Drawer
+            MoneyLedgerEntry(
+                id = "mled_open_ac", userId = "u1", flowType = MoneyFlowType.OPENING_BALANCE,
+                account = LedgerAccount.AEPS_CASH, amount = 15500.0, countsAsEarning = false,
+                title = "Morning AEPS Cash Opening", notes = "Morning opening $openTag",
+                occurredAtMillis = now + 2L
+            ),
+            MoneyLedgerEntry(
+                id = "mled_open_ab", userId = "u1", flowType = MoneyFlowType.OPENING_BALANCE,
+                account = LedgerAccount.AEPS_BANK, amount = 4000.0, countsAsEarning = false,
+                title = "Morning AEPS Bank Opening", notes = "Morning opening $openTag",
+                occurredAtMillis = now + 3L
+            ),
+            // Customer AEPS withdrawal: ₹2,000 paid from AEPS_CASH → credited to AEPS_BANK (My BANK stays untouched!)
             MoneyLedgerEntry(
                 id = "${HisabAnalyticsEngine.AEPS_ID_PREFIX}abc", userId = "u1",
                 flowType = MoneyFlowType.AEPS_WITHDRAWAL,
-                account = LedgerAccount.DRAWER, targetAccount = LedgerAccount.BANK,
+                account = LedgerAccount.AEPS_CASH, targetAccount = LedgerAccount.AEPS_BANK,
                 amount = 2000.0, countsAsEarning = false,
-                title = "AEPS Withdrawal • Suresh", occurredAtMillis = now + 60_000L
+                title = "AEPS Withdrawal", occurredAtMillis = now + 60_000L
             ),
             MoneyLedgerEntry(
                 id = "${HisabAnalyticsEngine.AEPS_FEE_ID_PREFIX}abc", userId = "u1",
                 flowType = MoneyFlowType.SALE_EARNING,
                 account = LedgerAccount.DRAWER, amount = 20.0, countsAsEarning = true,
-                title = "AEPS Fee • Suresh", occurredAtMillis = now + 60_001L
+                title = "AEPS Fee", occurredAtMillis = now + 60_001L
             ),
-            // Customer gives ₹500 note, earns ₹300, returns ₹200 change
+            // Customer gives ₹500 note, earns ₹300, returns ₹200 change (into Shop Drawer)
             MoneyLedgerEntry(
                 id = "m_sale_chg", userId = "u1", flowType = MoneyFlowType.SALE_EARNING,
                 account = LedgerAccount.DRAWER, amount = 300.0,
@@ -362,16 +379,29 @@ class HisabAnalyticsEngineTest {
 
         val balances = HisabAnalyticsEngine.computeAccountBalances(money, emptyList(), emptyList(), now)
         assertTrue(balances.hasTodayOpeningSnapshot)
-        assertEquals(15500.0, balances.todayOpeningDrawer ?: -1.0, 0.001)
-        assertEquals(5000.0, balances.todayOpeningBank ?: -1.0, 0.001)
+        assertEquals(8050.0, balances.todayOpeningDrawer ?: -1.0, 0.001)
+        assertEquals(6000.0, balances.todayOpeningBank ?: -1.0, 0.001)
+        assertEquals(15500.0, balances.todayOpeningAepsCash ?: -1.0, 0.001)
+        assertEquals(4000.0, balances.todayOpeningAepsBank ?: -1.0, 0.001)
         assertEquals(2000.0, balances.todayAepsGiven, 0.001)
         assertEquals(1, balances.todayAepsCount)
         assertEquals(20.0, balances.todayAepsCommission, 0.001)
         assertEquals(200.0, balances.todayChangeReturned, 0.001)
-        // Drawer: 15,500 - 2,000 + 20 + (500 - 200) = 13,820
-        assertEquals(13820.0, balances.drawerBalance, 0.001)
-        // Online / AEPS: 5,000 + 2,000 = 7,000
-        assertEquals(7000.0, balances.bankBalance, 0.001)
+
+        // Drawer: 8,050 + 20 (fee) + (500 - 200) = 8,370
+        assertEquals(8370.0, balances.drawerBalance, 0.001)
+        // My Bank MUST stay 6,000 — AEPS MUST NEVER leak into personal bank!
+        assertEquals(6000.0, balances.bankBalance, 0.001)
+        // Shop Total (Drawer + My Bank ONLY): 8,370 + 6,000 = 14,370
+        assertEquals(14370.0, balances.totalCashAndBank, 0.001)
+        // AEPS Cash: 15,500 - 2,000 = 13,500
+        assertEquals(13500.0, balances.aepsCashBalance, 0.001)
+        // AEPS Bank: 4,000 + 2,000 = 6,000
+        assertEquals(6000.0, balances.aepsBankBalance, 0.001)
+        // AEPS Pool Total: 13,500 + 6,000 = 19,500
+        assertEquals(19500.0, balances.totalAepsPool, 0.001)
+        // All 4 combined: 14,370 + 19,500 = 33,870
+        assertEquals(33870.0, balances.totalAllFunds, 0.001)
         // Today Earning: 20 (AEPS fee) + 300 (sale) = 320
         assertEquals(320.0, balances.todayEarning, 0.001)
 
@@ -380,13 +410,15 @@ class HisabAnalyticsEngineTest {
         assertEquals(1, report.aepsCount)
         assertEquals(20.0, report.aepsCommission, 0.001)
         assertEquals(320.0, report.totalEarnings, 0.001)
+        // My Bank deposits equal ONLY My Bank opening (6,000) — AEPS Cash (15,500), AEPS Bank (4,000), and AEPS withdrawal (2,000) are excluded!
+        assertEquals(6000.0, report.bankDeposits, 0.001)
 
-        val apsAns = HisabAnalyticsEngine.answerQuestion("aps today", emptyList(), money, emptyList(), emptyList(), balances, now)
-        assertTrue(apsAns.headlineLabel.contains("AEPS CASH GIVEN"))
-        assertTrue(apsAns.headlineValue.contains("2,000") || apsAns.headlineValue.contains("2000"))
+        val epsAns = HisabAnalyticsEngine.answerQuestion("eps today", emptyList(), money, emptyList(), emptyList(), balances, now)
+        assertTrue(epsAns.headlineLabel.contains("AEPS POOL"))
+        assertTrue(epsAns.headlineValue.contains("2,000") || epsAns.headlineValue.contains("2000"))
 
         val openAns = HisabAnalyticsEngine.answerQuestion("morning opening", emptyList(), money, emptyList(), emptyList(), balances, now)
         assertEquals("TODAY MORNING OPENING", openAns.headlineLabel)
-        assertTrue(openAns.headlineValue.contains("20,500") || openAns.headlineValue.contains("20500"))
+        assertTrue(openAns.headlineValue.contains("33,550") || openAns.headlineValue.contains("33550"))
     }
 }

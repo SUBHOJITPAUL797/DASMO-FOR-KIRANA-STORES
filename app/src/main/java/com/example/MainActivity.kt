@@ -1348,11 +1348,12 @@ private fun MainPosShell(
                     onSaved = { moneyEntryFlowType = null }
                 )
             },
-            onSaveAeps = { amount, commission, commissionAccount, customerName, notes, occurredAt ->
+            onSaveAeps = { amount, commission, commissionAccount, sourceCashAccount, customerName, notes, occurredAt ->
                 hisabViewModel.recordAepsWithdrawal(
                     amount = amount,
                     commission = commission,
                     commissionAccount = commissionAccount,
+                    sourceCashAccount = sourceCashAccount,
                     customerName = customerName,
                     notes = notes,
                     occurredAtMillis = occurredAt,
@@ -1366,12 +1367,16 @@ private fun MainPosShell(
     if (showDailyOpeningSheet) {
         DailyOpeningSheet(
             currentBalances = hisabBalances,
-            onSaveOpening = { targetDrawer, targetBank, addOnTop, note ->
+            onSaveOpening = { targetDrawer, targetBank, targetAepsCash, targetAepsBank, addOnTop, note ->
                 hisabViewModel.saveDailyOpeningBalance(
                     targetDrawer = targetDrawer,
                     targetBank = targetBank,
+                    targetAepsCash = targetAepsCash,
+                    targetAepsBank = targetAepsBank,
                     currentDrawer = hisabBalances.drawerBalance,
                     currentBank = hisabBalances.bankBalance,
+                    currentAepsCash = hisabBalances.aepsCashBalance,
+                    currentAepsBank = hisabBalances.aepsBankBalance,
                     addOnTop = addOnTop,
                     note = note,
                     onSaved = { showDailyOpeningSheet = false }

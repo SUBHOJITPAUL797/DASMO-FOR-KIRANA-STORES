@@ -17,15 +17,17 @@ import org.robolectric.annotation.Config
 class VoiceHisabParserTest {
 
     @Test
-    fun parseMixedMorningAndMidDay_computesAccurateImpactAndRespectsUncheck() {
+    fun parseMixedFourAccounts_keepsMyBankStrictlySeparateFromAeps() {
         val rawJson = """
             {
-              "summary": "Set morning balance and added AEPS withdrawal with sale change.",
+              "summary": "Set all 4 morning balances and added AEPS withdrawal with sale change.",
               "mode": "MIXED",
               "openingBalance": {
                 "hasOpening": true,
-                "drawerAmount": 15500,
-                "bankOrAepsAmount": 5000,
+                "drawerAmount": 8050,
+                "bankAmount": 6000,
+                "aepsCashAmount": 15500,
+                "aepsBankAmount": 4000,
                 "addOnTop": false,
                 "note": "Morning shop opening"
               },
@@ -33,12 +35,12 @@ class VoiceHisabParserTest {
                 {
                   "type": "AEPS_WITHDRAWAL",
                   "amount": 2000,
-                  "account": "DRAWER",
+                  "account": "AEPS_CASH",
                   "targetAccount": "BANK",
                   "commission": 20,
                   "commissionAccount": "DRAWER",
-                  "customerName": "Ramesh",
-                  "title": "AEPS cash to Ramesh"
+                  "customerName": "Test Customer",
+                  "title": "AEPS cash withdrawal"
                 },
                 {
                   "type": "SALE_EARNING",
@@ -60,22 +62,37 @@ class VoiceHisabParserTest {
 
         val plan = VoiceHisabParser.parsePlanJson(rawJson)
         assertEquals(VoicePlanMode.MIXED, plan.mode)
-        assertNotNull(plan.opening)
-        assertEquals(15500.0, plan.opening!!.drawerAmount, 0.01)
-        assertEquals(5000.0, plan.opening!!.bankAmount, 0.01)
+        val opening = plan.opening
+        assertNotNull(opening)
+        assertEquals(8050.0, opening!!.drawerAmount, 0.01)
+        assertEquals(6000.0, opening.bankAmount, 0.01)
+        assertEquals(15500.0, opening.aepsCashAmount, 0.01)
+        assertEquals(4000.0, opening.aepsBankAmount, 0.01)
         assertEquals(3, plan.entries.size)
+        // AEPS target is forced to AEPS_BANK even if model emitted BANK!
+        assertEquals(LedgerAccount.AEPS_CASH, plan.entries[0].account)
+        assertEquals(LedgerAccount.AEPS_BANK, plan.entries[0].targetAccount)
         // Auto-computed changeReturned = 500 - 300 = 200
         assertEquals(200.0, plan.entries[1].changeReturned, 0.01)
         assertEquals(4, plan.selectedCount)
 
-        val current = AccountBalances(drawerBalance = 1000.0, bankBalance = 1000.0)
+        val current = AccountBalances(
+            drawerBalance = 1000.0,
+            bankBalance = 1000.0,
+            aepsCashBalance = 500.0,
+            aepsBankBalance = 500.0
+        )
         val impact = VoiceHisabParser.computeImpact(plan, current)
-        // Exact opening sets Drawer=15500, Bank=5000
-        // AEPS: Drawer -2000 +20 fee = 13520, Bank +2000 = 7000
-        // Sale: Drawer +300 = 13820
-        // Expense: Drawer -150 = 13670
-        assertEquals(13670.0, impact.drawerAfter, 0.01)
-        assertEquals(7000.0, impact.bankAfter, 0.01)
+        // Drawer: 8050 + 20 (fee) + 300 (sale) - 150 (expense) = 8220
+        // My Bank: 6000 (UNTOUCHED by AEPS!)
+        // AEPS Cash: 15500 - 2000 = 13500
+        // AEPS Bank: 4000 + 2000 = 6000
+        assertEquals(8220.0, impact.drawerAfter, 0.01)
+        assertEquals(6000.0, impact.bankAfter, 0.01)
+        assertEquals(13500.0, impact.aepsCashAfter, 0.01)
+        assertEquals(6000.0, impact.aepsBankAfter, 0.01)
+        assertEquals(14220.0, impact.shopTotalAfter, 0.01)
+        assertEquals(19500.0, impact.aepsTotalAfter, 0.01)
         assertEquals(320.0, impact.earningDelta, 0.01)
         assertEquals(2000.0, impact.aepsDelta, 0.01)
 
@@ -87,22 +104,22 @@ class VoiceHisabParserTest {
         )
         assertEquals(3, toggled.selectedCount)
         val toggledImpact = VoiceHisabParser.computeImpact(toggled, current)
-        assertEquals(13820.0, toggledImpact.drawerAfter, 0.01)
+        assertEquals(8370.0, toggledImpact.drawerAfter, 0.01)
     }
 
     @Test
-    fun parseTransferWithoutTarget_defaultsToOppositeAccount() {
+    fun parseTransferAepsBankToMyBank_movesCleanlyBetweenSeparateAccounts() {
         val rawJson = """
             {
-              "summary": "Moved 1000 from bank to drawer.",
+              "summary": "Moved 1000 from AEPS bank to my bank.",
               "mode": "TRANSACTIONS",
               "entries": [
                 {
                   "type": "TRANSFER",
                   "amount": 1000,
-                  "account": "BANK",
+                  "account": "AEPS_BANK",
                   "targetAccount": "NONE",
-                  "title": "Bank to drawer"
+                  "title": "Settle AEPS to My Bank"
                 }
               ]
             }
@@ -110,12 +127,17 @@ class VoiceHisabParserTest {
 
         val plan = VoiceHisabParser.parsePlanJson(rawJson)
         assertEquals(1, plan.entries.size)
-        assertEquals(LedgerAccount.BANK, plan.entries[0].account)
-        assertEquals(LedgerAccount.DRAWER, plan.entries[0].targetAccount)
+        assertEquals(LedgerAccount.AEPS_BANK, plan.entries[0].account)
+        assertEquals(LedgerAccount.BANK, plan.entries[0].targetAccount)
 
-        val impact = VoiceHisabParser.computeImpact(plan, AccountBalances(drawerBalance = 500.0, bankBalance = 3000.0))
-        assertEquals(1500.0, impact.drawerAfter, 0.01)
-        assertEquals(2000.0, impact.bankAfter, 0.01)
+        val impact = VoiceHisabParser.computeImpact(
+            plan,
+            AccountBalances(drawerBalance = 500.0, bankBalance = 3000.0, aepsCashBalance = 10000.0, aepsBankBalance = 4000.0)
+        )
+        assertEquals(500.0, impact.drawerAfter, 0.01)
+        assertEquals(4000.0, impact.bankAfter, 0.01)
+        assertEquals(10000.0, impact.aepsCashAfter, 0.01)
+        assertEquals(3000.0, impact.aepsBankAfter, 0.01)
     }
 
     @Test

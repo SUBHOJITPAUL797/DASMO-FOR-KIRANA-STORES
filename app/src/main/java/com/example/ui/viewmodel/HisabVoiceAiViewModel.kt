@@ -60,6 +60,8 @@ sealed interface VoiceAiUiState {
 
 class HisabVoiceAiViewModel : ViewModel() {
 
+    private val accountValues = LedgerAccount.entries.map { it.name }
+
     private val voicePlanSchema = Schema.obj(
         properties = mapOf(
             "summary" to Schema.string(
@@ -67,18 +69,24 @@ class HisabVoiceAiViewModel : ViewModel() {
             ),
             "mode" to Schema.enumeration(
                 values = listOf("MORNING_OPENING", "TRANSACTIONS", "MIXED"),
-                description = "MORNING_OPENING if setting/bringing starting drawer/bank cash; TRANSACTIONS if logging mid-day sales/AEPS/expenses/debts; MIXED if both."
+                description = "MORNING_OPENING if setting/bringing starting drawer/bank/AEPS cash/AEPS bank balances; TRANSACTIONS if logging mid-day sales/AEPS/expenses/debts; MIXED if both."
             ),
             "openingBalance" to Schema.obj(
                 properties = mapOf(
                     "hasOpening" to Schema.boolean(
-                        description = "True only if the speaker mentioned starting/current opening cash in drawer and/or bank/AEPS."
+                        description = "True only if the speaker mentioned starting/current opening balances in drawer, my bank, AEPS cash, or AEPS bank."
                     ),
                     "drawerAmount" to Schema.double(
-                        description = "Cash in drawer (galla) in rupees. Use 0 if not mentioned."
+                        description = "Shop Cash Drawer (galla) in rupees. Use 0 if not mentioned."
                     ),
-                    "bankOrAepsAmount" to Schema.double(
-                        description = "Balance in bank/UPI/AEPS/EPS/APS account in rupees. Use 0 if not mentioned."
+                    "bankAmount" to Schema.double(
+                        description = "Personal / Shop My Bank or UPI balance in rupees (EXCLUDING AEPS/EPS). Use 0 if not mentioned."
+                    ),
+                    "aepsCashAmount" to Schema.double(
+                        description = "Dedicated AEPS/EPS payout cash kept for AEPS customer withdrawals. Use 0 if not mentioned."
+                    ),
+                    "aepsBankAmount" to Schema.double(
+                        description = "Separate AEPS/EPS bank or settlement wallet balance in rupees. Use 0 if not mentioned."
                     ),
                     "addOnTop" to Schema.boolean(
                         description = "True if speaker says 'brought fresh/extra cash today to add'. False if speaker says 'today I have X in drawer / starting balance is X'."
@@ -100,24 +108,24 @@ class HisabVoiceAiViewModel : ViewModel() {
                             description = "Primary rupee amount. For SALE_EARNING with change, use the net EARNED amount (not the big note). For AEPS_WITHDRAWAL, use cash given to customer. For NOTE_EXCHANGE, use note size."
                         ),
                         "account" to Schema.enumeration(
-                            values = listOf("DRAWER", "BANK"),
-                            description = "Primary account affected. Use DRAWER for physical cash, BANK for UPI/online/bank."
+                            values = accountValues,
+                            description = "STRICTLY SEPARATE: DRAWER (shop cash box), BANK (personal/shop My Bank or UPI, NEVER AEPS), AEPS_CASH (dedicated cash kept for AEPS payouts), AEPS_BANK (AEPS/EPS wallet/settlement bank)."
                         ),
                         "targetAccount" to Schema.enumeration(
-                            values = listOf("DRAWER", "BANK", "NONE"),
-                            description = "Destination account for TRANSFER or AEPS_WITHDRAWAL (use BANK for AEPS_WITHDRAWAL). Otherwise NONE."
+                            values = accountValues + "NONE",
+                            description = "Destination account for TRANSFER or AEPS_WITHDRAWAL (ALWAYS use AEPS_BANK for AEPS_WITHDRAWAL, NEVER BANK). Otherwise NONE."
                         ),
                         "cashTendered" to Schema.double(
-                            description = "Note given by customer when paying for SALE_EARNING (e.g., 500 when customer gave 500 note for 300 earning). 0 otherwise."
+                            description = "Note given by customer when paying for SALE_EARNING. 0 otherwise."
                         ),
                         "changeReturned" to Schema.double(
-                            description = "Change returned to customer for SALE_EARNING (e.g., 200). 0 otherwise."
+                            description = "Change returned to customer for SALE_EARNING. 0 otherwise."
                         ),
                         "commission" to Schema.double(
                             description = "Extra fee/commission earned on AEPS_WITHDRAWAL. 0 if none mentioned."
                         ),
                         "commissionAccount" to Schema.enumeration(
-                            values = listOf("DRAWER", "BANK"),
+                            values = accountValues,
                             description = "Account where AEPS commission was received. Default DRAWER."
                         ),
                         "customerName" to Schema.string(
@@ -151,10 +159,15 @@ class HisabVoiceAiViewModel : ViewModel() {
             """
             You are a smart voice bookkeeping assistant for an Indian Kirana / AEPS shopkeeper.
             The user speaks casually in English, Hinglish, or Hindi-transliterated phrases about their shop money.
+
+            CRITICAL: This app strictly keeps 4 SEPARATE money accounts:
+            1. DRAWER = Shop Cash Drawer ("galla", "drawer", "cash box", "counter cash")
+            2. BANK = Personal / Shop My Bank or UPI ("my bank", "bank account", "UPI", "PhonePe", "GPay", "Paytm") — NEVER mix AEPS/EPS money into BANK!
+            3. AEPS_CASH = Dedicated AEPS/EPS Cash Pool ("AEPS cash", "EPS cash", "APS cash", cash kept specifically to pay AEPS customers)
+            4. AEPS_BANK = Separate AEPS/EPS Bank or Settlement Wallet ("AEPS bank", "EPS bank", "APS account", "AEPS wallet", "settlement balance")
+
             Speech recognition often transcribes:
             - "AEPS" as "APS", "EPS", "A.E.P.S", "Aadhar withdrawal", "thumb cash", or "bank withdrawal for customer".
-            - "Drawer" as "galla", "cash box", "counter cash", "drawer cash".
-            - "Bank / Online / AEPS wallet" as "online", "bank", "UPI", "EPS", "APS", "PhonePe", "GPay", "Paytm".
             - "Expenses" as "kharcha", "spent", "paid for tea/electricity/rent/transport".
             - "Udhaar / Debt" as "debt", "credit", "udhar", "baki", "due".
             - "Debt recovered" as "vasool", "paid back", "returned old money", "gave back udhaar".
@@ -162,23 +175,27 @@ class HisabVoiceAiViewModel : ViewModel() {
 
             Rules:
             1. Morning Opening vs Mid-Day:
-               - If speaker says "today I have 15,500 in drawer and 5,000 in bank/AEPS" or "opening balance is...", set openingBalance.hasOpening = true and addOnTop = false.
-               - If speaker says "I brought 15,500 fresh cash today to add", set openingBalance.hasOpening = true and addOnTop = true.
+               - Put drawer balance in drawerAmount, personal/shop bank in bankAmount, AEPS cash in aepsCashAmount, and AEPS bank/wallet in aepsBankAmount.
+               - If speaker says "today I have X in drawer, Y in bank, Z in AEPS cash, W in AEPS bank" or "opening balance is...", set openingBalance.hasOpening = true and addOnTop = false.
+               - If speaker says "I brought fresh/extra cash today to add", set openingBalance.hasOpening = true and addOnTop = true.
                - Do NOT duplicate opening balance amounts into entries[].
             2. AEPS Withdrawal:
-               - When a customer withdraws money from their bank via AEPS and the shopkeeper hands them cash from the drawer, create type = AEPS_WITHDRAWAL, amount = cash given, account = DRAWER, targetAccount = BANK.
-               - If a fee/commission is mentioned (e.g., "fee 20" or "commission 15"), set commission = that fee and commissionAccount = DRAWER (or BANK if explicitly online).
-            3. Sale with Note & Change:
-               - If speaker says "customer gave 500 note, earned 300, returned 200", create type = SALE_EARNING, amount = 300, cashTendered = 500, changeReturned = 200, account = DRAWER.
-            4. Note Breaking (no earning):
-               - If speaker just gave change for a 500 note without selling anything, use type = NOTE_EXCHANGE, amount = 500, account = DRAWER.
-            5. Customer Debt / Payment:
+               - When a customer withdraws money via AEPS/EPS/APS and the shopkeeper hands them cash, create type = AEPS_WITHDRAWAL, amount = cash given, targetAccount = AEPS_BANK (NEVER BANK!).
+               - Default account (cash source) = AEPS_CASH. Use DRAWER only if speaker explicitly says "from drawer" / "from galla".
+               - If a fee/commission is mentioned, set commission = that fee and commissionAccount = DRAWER (or stated account).
+            3. Transfers Between Any of the 4 Accounts:
+               - e.g., "moved from AEPS bank to my bank" -> TRANSFER, account = AEPS_BANK, targetAccount = BANK.
+               - e.g., "moved cash from drawer to AEPS cash" -> TRANSFER, account = DRAWER, targetAccount = AEPS_CASH.
+            4. Sale with Note & Change:
+               - If speaker says customer gave a bigger note, earned X, returned Y, create type = SALE_EARNING, amount = X (net earned), cashTendered = note, changeReturned = Y, account = DRAWER.
+            5. Note Breaking (no earning):
+               - If speaker gave change for a note without selling anything, use type = NOTE_EXCHANGE, amount = note size, account = DRAWER.
+            6. Customer Debt / Payment:
                - Match exact existing customer names provided in the prompt context whenever close.
-               - For "Ramesh took 400 udhaar", use DEBT_GIVEN with customerName = "Ramesh".
-               - For "Ramesh paid 500 back", use DEBT_RECOVERED with customerName = "Ramesh".
-            6. Multi-entry speech:
+               - Use DEBT_GIVEN for udhaar taken, DEBT_RECOVERED for old due paid back.
+            7. Multi-entry speech:
                - Split multiple spoken actions into separate entries[] items cleanly.
-            7. Never invent amounts not implied by the speaker. Keep summary warm, concise, and easy to verify.
+            8. Never invent amounts not implied by the speaker. Keep summary warm, concise, and easy to verify.
             """.trimIndent()
         )
     }
@@ -264,9 +281,11 @@ class HisabVoiceAiViewModel : ViewModel() {
             _uiState.value = VoiceAiUiState.Parsing(clean)
             try {
                 val contextPrompt = buildString {
-                    appendLine("Shop context:")
-                    appendLine("- Current Drawer balance in app: ${BarcodeAndReceiptUtils.formatRupees(currentBalances.drawerBalance)}")
-                    appendLine("- Current Online / Bank / AEPS balance in app: ${BarcodeAndReceiptUtils.formatRupees(currentBalances.bankBalance)}")
+                    appendLine("Shop context (4 SEPARATE accounts):")
+                    appendLine("- Shop Cash Drawer (DRAWER): ${BarcodeAndReceiptUtils.formatRupees(currentBalances.drawerBalance)}")
+                    appendLine("- My Bank / UPI excl. AEPS (BANK): ${BarcodeAndReceiptUtils.formatRupees(currentBalances.bankBalance)}")
+                    appendLine("- AEPS Cash pool (AEPS_CASH): ${BarcodeAndReceiptUtils.formatRupees(currentBalances.aepsCashBalance)}")
+                    appendLine("- AEPS Bank / Wallet (AEPS_BANK): ${BarcodeAndReceiptUtils.formatRupees(currentBalances.aepsBankBalance)}")
                     appendLine("- Today's opening balance already set: ${currentBalances.hasTodayOpeningSnapshot}")
                     appendLine("- Entry mode hint: ${if (isMorningOnboardingHint) "Morning start of day onboarding" else "Mid-day cash/AEPS/sale/debt entry"}")
                     if (existingCustomerNames.isNotEmpty()) {
@@ -300,7 +319,7 @@ class HisabVoiceAiViewModel : ViewModel() {
                 if (plan.opening == null && plan.entries.isEmpty()) {
                     _uiState.value = VoiceAiUiState.Error(
                         transcript = clean,
-                        message = "I couldn't find a clear rupee amount to record. Please mention the amount (for example: \"15500 in drawer, 5000 in bank\" or \"Gave 2000 AEPS cash fee 20\")."
+                        message = "I couldn't find a clear rupee amount to record. Please say the amount and account (Drawer, My Bank, AEPS Cash, or AEPS Bank)."
                     )
                     return@launch
                 }
@@ -345,7 +364,11 @@ class HisabVoiceAiViewModel : ViewModel() {
     fun switchAccount(entryId: String, newAccount: LedgerAccount) {
         updateEntry(entryId) { draft ->
             if (draft.kind == VoiceEntryKind.TRANSFER) {
-                val newTarget = if (newAccount == LedgerAccount.DRAWER) LedgerAccount.BANK else LedgerAccount.DRAWER
+                val newTarget = if (draft.targetAccount != null && draft.targetAccount != newAccount) {
+                    draft.targetAccount
+                } else {
+                    VoiceHisabParser.defaultOppositeAccount(newAccount)
+                }
                 draft.copy(account = newAccount, targetAccount = newTarget)
             } else {
                 draft.copy(account = newAccount)

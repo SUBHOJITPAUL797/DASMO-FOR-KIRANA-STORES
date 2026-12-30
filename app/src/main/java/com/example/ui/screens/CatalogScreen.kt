@@ -255,17 +255,17 @@ fun CatalogScreen(
                             Text("No products yet", style = MaterialTheme.typography.headlineSmall)
                             Spacer(Modifier.height(6.dp))
                             Text(
-                                text = "Add unbarcoded items like Potatoes & Onions and print batch Code-128 shelf or bag stickers.",
+                                text = "Start clean — add your own items and print batch Code-128 shelf or bag stickers.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             Spacer(Modifier.height(16.dp))
                             Button(
-                                onClick = onLoadStarterCatalog,
+                                onClick = onAddProduct,
                                 shape = RoundedCornerShape(16.dp),
                                 modifier = Modifier.height(50.dp)
                             ) {
-                                Text("Load 8 Starter Items (Incl. Potatoes & Onions)")
+                                Text("Add Your First Product")
                             }
                         }
                     } else if (itemsList.isEmpty()) {

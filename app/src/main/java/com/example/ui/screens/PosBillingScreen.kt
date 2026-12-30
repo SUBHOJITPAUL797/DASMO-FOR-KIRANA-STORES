@@ -1037,8 +1037,8 @@ private fun QuickActionBanner(
                             .weight(1f)
                             .clip(RoundedCornerShape(11.dp))
                             .border(1.dp, EmeraldGreen.copy(alpha = 0.35f), RoundedCornerShape(11.dp))
-                            .clickable(onClick = onSeedStarterCatalog)
-                            .testTag("banner_seed_starter_button")
+                            .clickable(onClick = onOpenAddProduct)
+                            .testTag("banner_add_item_button")
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
@@ -1053,7 +1053,7 @@ private fun QuickActionBanner(
                             )
                             Spacer(Modifier.width(4.dp))
                             Text(
-                                text = "Load 8 Starter Items (Potatoes, Onions, Dal)",
+                                text = "Add Your Shop Item",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = EmeraldGreenDeep,
                                 fontWeight = FontWeight.ExtraBold,
@@ -1459,34 +1459,22 @@ private fun EmptyPosCatalogState(
         Text("Your shop shelf is empty", style = MaterialTheme.typography.headlineSmall)
         Spacer(Modifier.height(6.dp))
         Text(
-            text = "Load starter items (Potatoes, Onions, Dal, Rice & packaged goods) or add your own items with printable shop barcodes.",
+            text = "Start clean — add your own items with prices, weights, and printable shop barcodes.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         Spacer(Modifier.height(20.dp))
         Button(
-            onClick = onLoadStarter,
-            shape = RoundedCornerShape(16.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(52.dp)
-                .testTag("load_starter_catalog_button")
-        ) {
-            Icon(Icons.AutoMirrored.Rounded.ReceiptLong, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(8.dp))
-            Text("Load 8 Starter Items (Incl. Potatoes & Onions)")
-        }
-        Spacer(Modifier.height(10.dp))
-        OutlinedButton(
             onClick = onAddProduct,
             shape = RoundedCornerShape(16.dp),
             modifier = Modifier
                 .fillMaxWidth()
-                .height(50.dp)
+                .height(52.dp)
+                .testTag("add_first_product_button")
         ) {
             Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(6.dp))
-            Text("Add Custom Item Manually")
+            Spacer(Modifier.width(8.dp))
+            Text("Add Your First Item")
         }
     }
 }

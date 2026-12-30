@@ -27,7 +27,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AccountBalance
 import androidx.compose.material.icons.rounded.AutoGraph
+import androidx.compose.material.icons.rounded.Fingerprint
+import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Scale
@@ -207,8 +211,14 @@ fun AuthScreen(
                     FeatureBadge(Icons.Rounded.QrCodeScanner, "Barcode & Custom Labels")
                     FeatureBadge(Icons.Rounded.Scale, "kg / g / ₹ Loose Billing")
                     FeatureBadge(Icons.Rounded.QrCode2, "Branded WhatsApp Bills")
-                    FeatureBadge(Icons.Rounded.AutoGraph, "Daily Profit Insights")
+                    FeatureBadge(Icons.Rounded.Mic, "AI Voice Hisab Entry")
+                    FeatureBadge(Icons.Rounded.AutoGraph, "4 Separate Accounts")
                 }
+
+                Spacer(modifier = Modifier.height(18.dp))
+
+                // Read-only Onboarding Sample Preview — ZERO hardcoded data enters the live app!
+                OnboardingHisabSamplePreview()
             }
 
             Spacer(modifier = Modifier.height(28.dp))
@@ -363,6 +373,140 @@ private fun FeatureBadge(icon: ImageVector, label: String) {
                 text = label,
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurface
+            )
+        }
+    }
+}
+
+@Composable
+private fun OnboardingHisabSamplePreview() {
+    Card(
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.8f), RoundedCornerShape(20.dp))
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Sample Preview (How Hisab Looks)",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer
+                ) {
+                    Text(
+                        text = "DEMO LOOK ONLY",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                SampleAccountBox(
+                    icon = Icons.Rounded.Payments,
+                    label = "Cash Drawer",
+                    value = "₹8,050",
+                    sub = "Shop cash",
+                    accent = Color(0xFFEA580C),
+                    modifier = Modifier.weight(1f)
+                )
+                SampleAccountBox(
+                    icon = Icons.Rounded.AccountBalance,
+                    label = "My Bank / UPI",
+                    value = "₹6,000",
+                    sub = "Excl. AEPS",
+                    accent = Color(0xFF2563EB),
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                SampleAccountBox(
+                    icon = Icons.Rounded.Fingerprint,
+                    label = "AEPS Cash",
+                    value = "₹15,500",
+                    sub = "Payout pool",
+                    accent = Color(0xFF0F766E),
+                    modifier = Modifier.weight(1f)
+                )
+                SampleAccountBox(
+                    icon = Icons.Rounded.AccountBalance,
+                    label = "AEPS Bank",
+                    value = "₹4,000",
+                    sub = "Separate wallet",
+                    accent = Color(0xFF4F46E5),
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            Text(
+                text = "Your live app starts 100% blank with ₹0 — zero sample items or entries are added after you begin.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+private fun SampleAccountBox(
+    icon: ImageVector,
+    label: String,
+    value: String,
+    sub: String,
+    accent: Color,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = accent.copy(alpha = 0.08f),
+        modifier = modifier
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(14.dp))
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = accent,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1
+                )
+            }
+            Text(
+                text = value,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.ExtraBold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = sub,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
     }

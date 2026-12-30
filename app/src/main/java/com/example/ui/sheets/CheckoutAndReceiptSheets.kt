@@ -478,7 +478,7 @@ fun CartCheckoutSheet(
                 },
                 placeholder = {
                     Text(
-                        if (paymentMethod == PaymentMethod.UDHAAR) "e.g. Ramesh Bhai - 98765..."
+                        if (paymentMethod == PaymentMethod.UDHAAR) "Customer name & mobile number"
                         else "Walk-in Customer"
                     )
                 },

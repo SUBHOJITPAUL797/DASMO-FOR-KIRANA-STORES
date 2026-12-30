@@ -121,10 +121,26 @@ private val AiIndigo = Color(0xFF4F46E5)
 private val AiIndigoContainer = Color(0xFFEEF2FF)
 private val VoiceBankBlue = Color(0xFF2563EB)
 private val VoiceBankBlueBg = Color(0xFFEFF6FF)
+private val VoiceAepsTeal = Color(0xFF0F766E)
+private val VoiceAepsTealBg = Color(0xFFCCFBF1)
 
 private fun formatEditableNumber(value: Double): String {
     if (value <= 0.0) return ""
     return if (abs(value - value.toLong()) < 0.005) value.toLong().toString() else "%.2f".format(value)
+}
+
+private fun accountAccent(account: LedgerAccount): Color = when (account) {
+    LedgerAccount.DRAWER -> SaffronOrange
+    LedgerAccount.BANK -> VoiceBankBlue
+    LedgerAccount.AEPS_CASH -> VoiceAepsTeal
+    LedgerAccount.AEPS_BANK -> AiIndigo
+}
+
+private fun accountBg(account: LedgerAccount): Color = when (account) {
+    LedgerAccount.DRAWER -> SaffronContainer
+    LedgerAccount.BANK -> VoiceBankBlueBg
+    LedgerAccount.AEPS_CASH -> VoiceAepsTealBg
+    LedgerAccount.AEPS_BANK -> AiIndigoContainer
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -443,19 +459,19 @@ private fun VoiceInputContent(
         label = "micColor"
     )
 
-    val examples = remember(isMorningOnboarding) {
+    val tipPrompts = remember(isMorningOnboarding) {
         if (isMorningOnboarding) {
             listOf(
-                "Today I have 15500 in drawer and 5000 in bank and AEPS",
-                "Brought 15500 cash to shop drawer today, online balance is 8000",
-                "Opening balance 12000 drawer, 3500 online, and spent 100 tea"
+                "Opening balances: Drawer, My Bank, AEPS Cash & AEPS Bank",
+                "Brought fresh cash today for Drawer and AEPS Cash",
+                "Set exact shop balances right now"
             )
         } else {
             listOf(
-                "Gave 2000 AEPS cash to Ramesh fee 20",
-                "Customer gave 500 note earned 300 returned 200",
-                "Spent 150 for tea from drawer and Ramesh paid 500 back",
-                "Today I have 15500 in drawer and 4000 in online AEPS"
+                "Say AEPS cash given and commission fee",
+                "Say customer note, earned amount, and change returned",
+                "Say money moved between AEPS Bank and My Bank",
+                "Say shop expense or customer debt paid"
             )
         }
     }
@@ -467,42 +483,50 @@ private fun VoiceInputContent(
         verticalArrangement = Arrangement.spacedBy(14.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        // Current balance strip so the shopkeeper knows where they stand
+        // 4-account balance strip (Shop vs AEPS strictly separate)
         Surface(
             shape = RoundedCornerShape(14.dp),
             color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
             modifier = Modifier.fillMaxWidth()
         ) {
-            Row(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 12.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.SpaceEvenly
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(
-                        "Current Drawer",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    BalanceMiniCell(
+                        label = "Cash Drawer",
+                        value = BarcodeAndReceiptUtils.formatRupees(currentBalances.drawerBalance),
+                        accent = SaffronOrange,
+                        modifier = Modifier.weight(1f)
                     )
-                    Text(
-                        BarcodeAndReceiptUtils.formatRupees(currentBalances.drawerBalance),
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = SaffronOrange
+                    BalanceMiniCell(
+                        label = "My Bank (No AEPS)",
+                        value = BarcodeAndReceiptUtils.formatRupees(currentBalances.bankBalance),
+                        accent = VoiceBankBlue,
+                        modifier = Modifier.weight(1f)
                     )
                 }
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(
-                        "Online / AEPS",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    BalanceMiniCell(
+                        label = "AEPS Cash",
+                        value = BarcodeAndReceiptUtils.formatRupees(currentBalances.aepsCashBalance),
+                        accent = VoiceAepsTeal,
+                        modifier = Modifier.weight(1f)
                     )
-                    Text(
-                        BarcodeAndReceiptUtils.formatRupees(currentBalances.bankBalance),
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = VoiceBankBlue
+                    BalanceMiniCell(
+                        label = "AEPS Bank",
+                        value = BarcodeAndReceiptUtils.formatRupees(currentBalances.aepsBankBalance),
+                        accent = AiIndigo,
+                        modifier = Modifier.weight(1f)
                     )
                 }
             }
@@ -584,9 +608,9 @@ private fun VoiceInputContent(
             placeholder = {
                 Text(
                     if (isMorningOnboarding)
-                        "e.g. Today I have 15500 in drawer and 5000 in bank AEPS"
+                        "Speak your Drawer, My Bank, AEPS Cash & AEPS Bank amounts..."
                     else
-                        "e.g. Gave 2000 AEPS cash to Ramesh fee 20"
+                        "Speak your sale, expense, debt, or AEPS entry..."
                 )
             },
             minLines = 3,
@@ -604,13 +628,13 @@ private fun VoiceInputContent(
                 .testTag("voice_ai_transcript_input")
         )
 
-        // Tap-to-try Example Chips
+        // Neutral speaking guidance (no hardcoded fake amounts or names)
         Column(
             modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Text(
-                text = "Tap an example to try:",
+                text = "What you can speak:",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -620,22 +644,19 @@ private fun VoiceInputContent(
                     .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                examples.forEach { sample ->
+                tipPrompts.forEach { tip ->
                     Surface(
                         shape = RoundedCornerShape(12.dp),
                         color = AiIndigoContainer,
-                        border = BorderStroke(1.dp, AiIndigo.copy(alpha = 0.22f)),
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable { onExampleSelected(sample) }
+                        border = BorderStroke(1.dp, AiIndigo.copy(alpha = 0.2f)),
+                        modifier = Modifier.heightIn(min = 38.dp)
                     ) {
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                         ) {
                             Text(
-                                text = sample,
+                                text = tip,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = AiIndigo,
                                 fontWeight = FontWeight.Medium,
@@ -875,7 +896,7 @@ private fun VoiceReviewContent(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Text(
-                    text = "Balance after saving:",
+                    text = "Balance after saving (Shop & AEPS kept separate):",
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.Bold
                 )
@@ -884,20 +905,45 @@ private fun VoiceReviewContent(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     ImpactPill(
-                        label = "Drawer",
+                        label = "Cash Drawer",
                         before = fmt(impact.drawerBefore),
                         after = fmt(impact.drawerAfter),
                         accent = SaffronOrange,
                         modifier = Modifier.weight(1f)
                     )
                     ImpactPill(
-                        label = "Online / AEPS",
+                        label = "My Bank (No AEPS)",
                         before = fmt(impact.bankBefore),
                         after = fmt(impact.bankAfter),
                         accent = VoiceBankBlue,
                         modifier = Modifier.weight(1f)
                     )
                 }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    ImpactPill(
+                        label = "AEPS Cash",
+                        before = fmt(impact.aepsCashBefore),
+                        after = fmt(impact.aepsCashAfter),
+                        accent = VoiceAepsTeal,
+                        modifier = Modifier.weight(1f)
+                    )
+                    ImpactPill(
+                        label = "AEPS Bank",
+                        before = fmt(impact.aepsBankBefore),
+                        after = fmt(impact.aepsBankAfter),
+                        accent = AiIndigo,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                Text(
+                    text = "Shop Total: ${fmt(impact.shopTotalAfter)}  •  AEPS Pool: ${fmt(impact.aepsTotalAfter)}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontWeight = FontWeight.Medium
+                )
                 if (impact.earningDelta > 0.0 || impact.aepsDelta > 0.0 || abs(impact.debtDelta) > 0.0) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -958,8 +1004,14 @@ private fun VoiceReviewContent(
             }
         }
 
-        // Warning if drawer would go negative
-        if (impact.drawerAfter < -0.01) {
+        // Warning if Drawer or AEPS Cash would go negative
+        if (impact.drawerAfter < -0.01 || impact.aepsCashAfter < -0.01) {
+            val alertText = buildString {
+                append("Heads up: ")
+                if (impact.drawerAfter < -0.01) append("Drawer becomes ${fmt(impact.drawerAfter)}. ")
+                if (impact.aepsCashAfter < -0.01) append("AEPS Cash becomes ${fmt(impact.aepsCashAfter)}. ")
+                append("Double-check your opening balance or payout source.")
+            }
             Surface(
                 shape = RoundedCornerShape(12.dp),
                 color = SaffronContainer,
@@ -967,7 +1019,7 @@ private fun VoiceReviewContent(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text(
-                    text = "Heads up: Drawer balance will become ${fmt(impact.drawerAfter)}. Double-check your morning cash or amount.",
+                    text = alertText,
                     style = MaterialTheme.typography.bodySmall,
                     color = OnSaffronContainer,
                     fontWeight = FontWeight.Medium,
@@ -1091,6 +1143,38 @@ private fun ImpactPill(
 }
 
 @Composable
+private fun BalanceMiniCell(
+    label: String,
+    value: String,
+    accent: Color,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(MaterialTheme.colorScheme.surface)
+            .padding(horizontal = 8.dp, vertical = 6.dp)
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.Bold,
+            color = accent,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
 private fun OpeningReviewCard(
     planId: String,
     opening: VoiceOpeningDraft,
@@ -1098,6 +1182,8 @@ private fun OpeningReviewCard(
 ) {
     var drawerText by remember(planId, opening.included) { mutableStateOf(formatEditableNumber(opening.drawerAmount)) }
     var bankText by remember(planId, opening.included) { mutableStateOf(formatEditableNumber(opening.bankAmount)) }
+    var aepsCashText by remember(planId, opening.included) { mutableStateOf(formatEditableNumber(opening.aepsCashAmount)) }
+    var aepsBankText by remember(planId, opening.included) { mutableStateOf(formatEditableNumber(opening.aepsBankAmount)) }
 
     Surface(
         shape = RoundedCornerShape(16.dp),
@@ -1124,12 +1210,12 @@ private fun OpeningReviewCard(
                 Icon(Icons.Rounded.WbSunny, contentDescription = null, tint = SaffronOrange, modifier = Modifier.size(20.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Morning Opening Balance",
+                        text = "Morning Opening Balances",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = if (opening.addOnTop) "Adds fresh cash on top" else "Sets exact balance right now",
+                        text = if (opening.addOnTop) "Adds fresh money on top" else "Sets exact balance right now",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -1137,6 +1223,12 @@ private fun OpeningReviewCard(
             }
 
             if (opening.included) {
+                Text(
+                    text = "Shop Money (Excl. AEPS)",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontWeight = FontWeight.SemiBold
+                )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1161,7 +1253,45 @@ private fun OpeningReviewCard(
                             bankText = clean
                             onUpdate { it.copy(bankAmount = clean.toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0) }
                         },
-                        label = { Text("Online / AEPS (₹)") },
+                        label = { Text("My Bank (₹)") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                Text(
+                    text = "AEPS Money (Separate)",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = VoiceAepsTeal,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = aepsCashText,
+                        onValueChange = { raw ->
+                            val clean = raw.filter { it.isDigit() || it == '.' }
+                            aepsCashText = clean
+                            onUpdate { it.copy(aepsCashAmount = clean.toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0) }
+                        },
+                        label = { Text("AEPS Cash (₹)") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedTextField(
+                        value = aepsBankText,
+                        onValueChange = { raw ->
+                            val clean = raw.filter { it.isDigit() || it == '.' }
+                            aepsBankText = clean
+                            onUpdate { it.copy(aepsBankAmount = clean.toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0) }
+                        },
+                        label = { Text("AEPS Bank (₹)") },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         shape = RoundedCornerShape(12.dp),
@@ -1206,13 +1336,7 @@ private fun EntryReviewCard(
     var returnText by remember(draft.id) { mutableStateOf(formatEditableNumber(draft.changeReturned)) }
 
     val fmt = BarcodeAndReceiptUtils::formatRupees
-    val canSwitchAccount = draft.kind in setOf(
-        VoiceEntryKind.SALE_EARNING,
-        VoiceEntryKind.EXPENSE,
-        VoiceEntryKind.TRANSFER,
-        VoiceEntryKind.DEBT_GIVEN,
-        VoiceEntryKind.DEBT_RECOVERED
-    )
+    val canSwitchAccount = draft.kind != VoiceEntryKind.NOTE_EXCHANGE
 
     Surface(
         shape = RoundedCornerShape(16.dp),
@@ -1365,22 +1489,147 @@ private fun EntryReviewCard(
                 }
 
                 if (canSwitchAccount) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        SmallTogglePill(
-                            label = if (draft.kind == VoiceEntryKind.TRANSFER) "Drawer → Bank" else "Cash Drawer",
-                            selected = draft.account == LedgerAccount.DRAWER,
-                            onClick = { onSwitchAccount(LedgerAccount.DRAWER) },
-                            modifier = Modifier.weight(1f)
-                        )
-                        SmallTogglePill(
-                            label = if (draft.kind == VoiceEntryKind.TRANSFER) "Bank → Drawer" else "Online / AEPS",
-                            selected = draft.account == LedgerAccount.BANK,
-                            onClick = { onSwitchAccount(LedgerAccount.BANK) },
-                            modifier = Modifier.weight(1f)
-                        )
+                    when (draft.kind) {
+                        VoiceEntryKind.AEPS_WITHDRAWAL -> {
+                            Text(
+                                text = "Cash paid out from (credits AEPS Bank):",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                SmallTogglePill(
+                                    label = "AEPS Cash",
+                                    selected = draft.account != LedgerAccount.DRAWER,
+                                    onClick = { onSwitchAccount(LedgerAccount.AEPS_CASH) },
+                                    modifier = Modifier.weight(1f)
+                                )
+                                SmallTogglePill(
+                                    label = "Cash Drawer",
+                                    selected = draft.account == LedgerAccount.DRAWER,
+                                    onClick = { onSwitchAccount(LedgerAccount.DRAWER) },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            if (draft.commission > 0.0) {
+                                Text(
+                                    text = "Fee received into:",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    LedgerAccount.entries.forEach { acc ->
+                                        SmallTogglePill(
+                                            label = acc.shortLabel,
+                                            selected = draft.commissionAccount == acc,
+                                            onClick = { onUpdate { it.copy(commissionAccount = acc) } }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        VoiceEntryKind.TRANSFER -> {
+                            val currentTarget = draft.targetAccount?.takeIf { it != draft.account }
+                                ?: VoiceHisabParser.defaultOppositeAccount(draft.account)
+                            Text(
+                                text = "From:",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                LedgerAccount.entries.forEach { acc ->
+                                    SmallTogglePill(
+                                        label = acc.shortLabel,
+                                        selected = draft.account == acc,
+                                        onClick = { onSwitchAccount(acc) }
+                                    )
+                                }
+                            }
+                            Text(
+                                text = "To:",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                LedgerAccount.entries.filterNot { it == draft.account }.forEach { acc ->
+                                    SmallTogglePill(
+                                        label = acc.shortLabel,
+                                        selected = currentTarget == acc,
+                                        onClick = { onUpdate { it.copy(targetAccount = acc) } }
+                                    )
+                                }
+                            }
+                        }
+                        VoiceEntryKind.DRAWER_DEPOSIT,
+                        VoiceEntryKind.DRAWER_WITHDRAWAL -> {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                SmallTogglePill(
+                                    label = "Cash Drawer",
+                                    selected = draft.account != LedgerAccount.AEPS_CASH,
+                                    onClick = { onSwitchAccount(LedgerAccount.DRAWER) },
+                                    modifier = Modifier.weight(1f)
+                                )
+                                SmallTogglePill(
+                                    label = "AEPS Cash",
+                                    selected = draft.account == LedgerAccount.AEPS_CASH,
+                                    onClick = { onSwitchAccount(LedgerAccount.AEPS_CASH) },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                        VoiceEntryKind.BANK_DEPOSIT,
+                        VoiceEntryKind.BANK_WITHDRAWAL -> {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                listOf(LedgerAccount.BANK, LedgerAccount.AEPS_CASH, LedgerAccount.AEPS_BANK).forEach { acc ->
+                                    SmallTogglePill(
+                                        label = acc.shortLabel,
+                                        selected = draft.account == acc,
+                                        onClick = { onSwitchAccount(acc) }
+                                    )
+                                }
+                            }
+                        }
+                        else -> {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                LedgerAccount.entries.forEach { acc ->
+                                    SmallTogglePill(
+                                        label = acc.shortLabel,
+                                        selected = draft.account == acc,
+                                        onClick = { onSwitchAccount(acc) }
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -1405,23 +1654,27 @@ private fun EntryReviewCard(
                 }
 
                 // Clear 1-line effect summary
+                val sourceLabel = if (draft.kind == VoiceEntryKind.AEPS_WITHDRAWAL) {
+                    if (draft.account == LedgerAccount.DRAWER) LedgerAccount.DRAWER.shortLabel else LedgerAccount.AEPS_CASH.shortLabel
+                } else draft.account.shortLabel
                 Text(
                     text = when (draft.kind) {
                         VoiceEntryKind.AEPS_WITHDRAWAL ->
-                            "Drawer -${fmt(draft.amount)}  •  Online +${fmt(draft.amount)}" +
-                                if (draft.commission > 0.0) "  •  Fee +${fmt(draft.commission)}" else ""
+                            "$sourceLabel -${fmt(draft.amount)}  →  AEPS Bank +${fmt(draft.amount)}" +
+                                if (draft.commission > 0.0) "  •  Fee +${fmt(draft.commission)} (${draft.commissionAccount.shortLabel})" else ""
                         VoiceEntryKind.SALE_EARNING ->
                             "${draft.account.shortLabel} +${fmt(draft.amount)} earning" +
                                 if (draft.cashTendered > 0.0 && draft.changeReturned > 0.0)
                                     " (${fmt(draft.cashTendered)} note → ${fmt(draft.changeReturned)} change)"
                                 else ""
                         VoiceEntryKind.EXPENSE -> "${draft.account.shortLabel} -${fmt(draft.amount)}"
-                        VoiceEntryKind.DRAWER_DEPOSIT -> "Drawer +${fmt(draft.amount)}"
-                        VoiceEntryKind.DRAWER_WITHDRAWAL -> "Drawer -${fmt(draft.amount)}"
-                        VoiceEntryKind.BANK_DEPOSIT -> "Online / AEPS +${fmt(draft.amount)}"
-                        VoiceEntryKind.BANK_WITHDRAWAL -> "Online / AEPS -${fmt(draft.amount)}"
+                        VoiceEntryKind.DRAWER_DEPOSIT -> "$sourceLabel +${fmt(draft.amount)}"
+                        VoiceEntryKind.DRAWER_WITHDRAWAL -> "$sourceLabel -${fmt(draft.amount)}"
+                        VoiceEntryKind.BANK_DEPOSIT -> "${draft.account.shortLabel} +${fmt(draft.amount)}"
+                        VoiceEntryKind.BANK_WITHDRAWAL -> "${draft.account.shortLabel} -${fmt(draft.amount)}"
                         VoiceEntryKind.TRANSFER -> {
-                            val toAcc = draft.targetAccount ?: if (draft.account == LedgerAccount.DRAWER) LedgerAccount.BANK else LedgerAccount.DRAWER
+                            val toAcc = draft.targetAccount?.takeIf { it != draft.account }
+                                ?: VoiceHisabParser.defaultOppositeAccount(draft.account)
                             "${draft.account.shortLabel} -${fmt(draft.amount)}  →  ${toAcc.shortLabel} +${fmt(draft.amount)}"
                         }
                         VoiceEntryKind.NOTE_EXCHANGE -> "Breaks ${fmt(draft.amount)} note into smaller change"

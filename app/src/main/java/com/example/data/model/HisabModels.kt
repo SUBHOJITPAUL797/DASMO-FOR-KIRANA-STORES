@@ -4,11 +4,16 @@ import java.util.Locale
 
 enum class LedgerAccount(val label: String, val shortLabel: String) {
     DRAWER("Cash Drawer (Galla)", "Drawer"),
-    BANK("Bank / UPI Account", "Bank");
+    BANK("My Bank / UPI", "My Bank"),
+    AEPS_CASH("AEPS Cash", "AEPS Cash"),
+    AEPS_BANK("AEPS Bank / Wallet", "AEPS Bank");
+
+    val isAeps: Boolean
+        get() = this == AEPS_CASH || this == AEPS_BANK
 
     companion object {
         fun fromRaw(raw: String?): LedgerAccount =
-            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: DRAWER
+            entries.firstOrNull { it.name.equals(raw?.trim(), ignoreCase = true) } ?: DRAWER
     }
 }
 
@@ -155,6 +160,8 @@ data class CustomerLedgerSummary(
 data class AccountBalances(
     val drawerBalance: Double = 0.0,
     val bankBalance: Double = 0.0,
+    val aepsCashBalance: Double = 0.0,
+    val aepsBankBalance: Double = 0.0,
     val totalPendingDebt: Double = 0.0,
     val totalRecoveredAllTime: Double = 0.0,
     val todayEarning: Double = 0.0,
@@ -165,12 +172,29 @@ data class AccountBalances(
     val todayDrawerSpent: Double = 0.0,
     val todayOpeningDrawer: Double? = null,
     val todayOpeningBank: Double? = null,
+    val todayOpeningAepsCash: Double? = null,
+    val todayOpeningAepsBank: Double? = null,
     val hasTodayOpeningSnapshot: Boolean = false,
     val overdueRemindersCount: Int = 0,
     val dueTodayRemindersCount: Int = 0
 ) {
+    /** Shop money ONLY (Cash Drawer + My Bank/UPI). Never mixes in AEPS money. */
     val totalCashAndBank: Double get() = drawerBalance + bankBalance
-    val totalNetWorthWithReceivables: Double get() = drawerBalance + bankBalance + totalPendingDebt
+
+    /** Dedicated AEPS / EPS pool ONLY (AEPS Cash + AEPS Bank/Wallet). */
+    val totalAepsPool: Double get() = aepsCashBalance + aepsBankBalance
+
+    /** Combined cash across all 4 accounts (Shop + AEPS). */
+    val totalAllFunds: Double get() = drawerBalance + bankBalance + aepsCashBalance + aepsBankBalance
+
+    val totalNetWorthWithReceivables: Double get() = totalAllFunds + totalPendingDebt
+
+    fun balanceOf(account: LedgerAccount): Double = when (account) {
+        LedgerAccount.DRAWER -> drawerBalance
+        LedgerAccount.BANK -> bankBalance
+        LedgerAccount.AEPS_CASH -> aepsCashBalance
+        LedgerAccount.AEPS_BANK -> aepsBankBalance
+    }
 }
 
 data class PeriodReport(
