@@ -1394,6 +1394,7 @@ private fun MainPosShell(
             uiState = voiceAiUiState,
             currentBalances = hisabBalances,
             isMorningOnboarding = voiceAiMorningMode,
+            existingCustomerNames = knownNames,
             onParseTranscript = { spoken ->
                 voiceAiViewModel.parseTranscript(
                     transcript = spoken,

@@ -165,4 +165,43 @@ class VoiceHisabParserTest {
         assertEquals(1000.0, impact.drawerAfter, 0.01)
         assertEquals(2000.0, impact.bankAfter, 0.01)
     }
+
+    @Test
+    fun parseSingleDrawerDeposit_addsOnlyToDrawerWithoutEarning() {
+        val rawJson = """
+            {
+              "summary": "Deposited 4,000 into Cash Drawer.",
+              "mode": "TRANSACTIONS",
+              "entries": [
+                {
+                  "type": "DRAWER_DEPOSIT",
+                  "amount": 4000,
+                  "account": "DRAWER",
+                  "title": "Cash deposit to drawer"
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val plan = VoiceHisabParser.parsePlanJson(rawJson)
+        assertEquals(1, plan.entries.size)
+        assertEquals(VoiceEntryKind.DRAWER_DEPOSIT, plan.entries[0].kind)
+        assertEquals(4000.0, plan.entries[0].amount, 0.01)
+        assertEquals(LedgerAccount.DRAWER, plan.entries[0].account)
+
+        val impact = VoiceHisabParser.computeImpact(
+            plan,
+            AccountBalances(
+                drawerBalance = 2000.0,
+                bankBalance = 5000.0,
+                aepsCashBalance = 15500.0,
+                aepsBankBalance = 3000.0
+            )
+        )
+        assertEquals(6000.0, impact.drawerAfter, 0.01)
+        assertEquals(5000.0, impact.bankAfter, 0.01)
+        assertEquals(15500.0, impact.aepsCashAfter, 0.01)
+        assertEquals(3000.0, impact.aepsBankAfter, 0.01)
+        assertEquals(0.0, impact.earningDelta, 0.01)
+    }
 }

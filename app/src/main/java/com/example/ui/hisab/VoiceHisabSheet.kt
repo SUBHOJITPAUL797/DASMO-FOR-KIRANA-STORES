@@ -1,12 +1,7 @@
 package com.example.ui.hisab
 
 import android.Manifest
-import android.content.Intent
 import android.content.pm.PackageManager
-import android.os.Bundle
-import android.speech.RecognitionListener
-import android.speech.RecognizerIntent
-import android.speech.SpeechRecognizer
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
@@ -79,7 +74,9 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -115,6 +112,14 @@ import com.example.ui.theme.WarmGold
 import com.example.ui.theme.ZomatoCrimson
 import com.example.ui.viewmodel.VoiceAiUiState
 import com.example.util.BarcodeAndReceiptUtils
+import com.example.voice.ModelDownloadProgress
+import com.example.voice.TinyAsrLanguagePack
+import com.example.voice.TinyAsrModelManager
+import com.example.voice.TinyAsrSpeechEngine
+import com.example.voice.TinyAsrStatus
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import kotlin.math.abs
 
 private val AiIndigo = Color(0xFF4F46E5)
@@ -149,6 +154,7 @@ fun VoiceHisabSheet(
     uiState: VoiceAiUiState,
     currentBalances: AccountBalances,
     isMorningOnboarding: Boolean,
+    existingCustomerNames: List<String> = emptyList(),
     onParseTranscript: (String) -> Unit,
     onUpdateOpening: ((VoiceOpeningDraft) -> VoiceOpeningDraft) -> Unit,
     onUpdateEntry: (String, (VoiceEntryDraft) -> VoiceEntryDraft) -> Unit,
@@ -159,50 +165,84 @@ fun VoiceHisabSheet(
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
+    val modelManager = remember(context) { TinyAsrModelManager(context) }
+    val speechEngine = remember(context, modelManager) { TinyAsrSpeechEngine(context, modelManager) }
+    val engineStatus by speechEngine.status.collectAsStateWithLifecycle()
+    val audioLevel by speechEngine.audioLevel.collectAsStateWithLifecycle()
+
     var transcript by remember { mutableStateOf("") }
-    var baseBeforeUtterance by remember { mutableStateOf("") }
-    var isListening by remember { mutableStateOf(false) }
+    var selectedPack by remember { mutableStateOf(modelManager.getSelectedPack()) }
+    var readyPacks by remember { mutableStateOf(modelManager.readyPacks()) }
+    var downloadProgress by remember { mutableStateOf<ModelDownloadProgress?>(null) }
+    var downloadError by remember { mutableStateOf<String?>(null) }
+    var downloadJob by remember { mutableStateOf<Job?>(null) }
+    var showModelManager by remember { mutableStateOf(false) }
     var speechHint by remember { mutableStateOf<String?>(null) }
 
-    val speechAvailable = remember(context) {
-        SpeechRecognizer.isRecognitionAvailable(context)
+    val isListening = engineStatus is TinyAsrStatus.Listening ||
+        engineStatus is TinyAsrStatus.LoadingModel ||
+        engineStatus is TinyAsrStatus.Finalizing
+
+    fun startDownload(pack: TinyAsrLanguagePack) {
+        if (downloadJob?.isActive == true) return
+        downloadError = null
+        speechHint = null
+        downloadProgress = ModelDownloadProgress(
+            pack = pack,
+            statusLabel = "Connecting to Telegram TinyASR…",
+            downloadedBytes = 0L,
+            totalBytes = pack.compressedBytes
+        )
+        downloadJob = scope.launch {
+            try {
+                val result = modelManager.downloadPack(pack) { progress ->
+                    scope.launch { downloadProgress = progress }
+                }
+                result.onSuccess {
+                    readyPacks = modelManager.readyPacks()
+                    downloadError = null
+                    speechHint = "${pack.displayName} pack ready! Tap the mic to speak offline."
+                }.onFailure { err ->
+                    downloadError = err.localizedMessage?.takeIf { it.isNotBlank() }
+                        ?: "Download failed. Check your internet and try again."
+                }
+            } catch (_: CancellationException) {
+                downloadError = null
+            } finally {
+                downloadProgress = null
+                downloadJob = null
+            }
+        }
     }
 
-    val recognizer = remember(context) {
-        if (speechAvailable) {
-            runCatching { SpeechRecognizer.createSpeechRecognizer(context) }.getOrNull()
-        } else null
+    fun cancelDownload() {
+        downloadJob?.cancel()
+        downloadJob = null
+        downloadProgress = null
     }
 
     fun startListeningInternal() {
-        val sr = recognizer ?: run {
-            speechHint = "Voice typing isn't available on this device. You can type below instead."
+        if (!modelManager.isPackReady(selectedPack)) {
+            startDownload(selectedPack)
             return
         }
-        baseBeforeUtterance = transcript.trim()
+        speechEngine.clearError()
         speechHint = null
-        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-IN")
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "en-IN")
-            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
-        }
-        runCatching {
-            sr.cancel()
-            isListening = true
-            sr.startListening(intent)
-        }.onFailure {
-            isListening = false
-            speechHint = "Could not start microphone. Please type your entry below."
-        }
+        speechEngine.startListening(
+            pack = selectedPack,
+            existingTranscriptPrefix = transcript,
+            customerNames = existingCustomerNames,
+            onTranscriptUpdate = { updated ->
+                scope.launch { transcript = updated }
+            }
+        )
     }
 
     fun stopListeningInternal() {
-        runCatching { recognizer?.stopListening() }
-        isListening = false
+        speechEngine.stopListening()
     }
 
     val permissionLauncher = rememberLauncherForActivityResult(
@@ -215,70 +255,20 @@ fun VoiceHisabSheet(
         }
     }
 
-    DisposableEffect(recognizer) {
-        recognizer?.setRecognitionListener(object : RecognitionListener {
-            override fun onReadyForSpeech(params: Bundle?) {
-                isListening = true
-                speechHint = "Listening… speak clearly in English or Hinglish"
-            }
-
-            override fun onBeginningOfSpeech() = Unit
-            override fun onRmsChanged(rmsdB: Float) = Unit
-            override fun onBufferReceived(buffer: ByteArray?) = Unit
-
-            override fun onEndOfSpeech() {
-                isListening = false
-                speechHint = null
-            }
-
-            override fun onError(error: Int) {
-                isListening = false
-                speechHint = when (error) {
-                    SpeechRecognizer.ERROR_NO_MATCH -> "Didn't catch that — tap the mic and try again, or type below."
-                    SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "No speech heard. Tap the mic to try again."
-                    SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Microphone permission needed to listen."
-                    SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "Mic is still resetting — wait a moment and tap again."
-                    SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT ->
-                        "Speech service needs internet. You can type your entry below."
-                    else -> "Couldn't hear clearly. Tap the mic again or type below."
-                }
-            }
-
-            override fun onResults(results: Bundle?) {
-                isListening = false
-                speechHint = null
-                val heard = results
-                    ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                    ?.firstOrNull()
-                    ?.trim()
-                    .orEmpty()
-                if (heard.isNotBlank()) {
-                    transcript = if (baseBeforeUtterance.isBlank()) heard else "$baseBeforeUtterance $heard"
-                }
-            }
-
-            override fun onPartialResults(partialResults: Bundle?) {
-                val partial = partialResults
-                    ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                    ?.firstOrNull()
-                    ?.trim()
-                    .orEmpty()
-                if (partial.isNotBlank()) {
-                    transcript = if (baseBeforeUtterance.isBlank()) partial else "$baseBeforeUtterance $partial"
-                }
-            }
-
-            override fun onEvent(eventType: Int, params: Bundle?) = Unit
-        })
-
+    DisposableEffect(speechEngine) {
         onDispose {
-            runCatching { recognizer?.destroy() }
+            downloadJob?.cancel()
+            speechEngine.close()
         }
     }
 
     fun toggleMic() {
         if (isListening) {
             stopListeningInternal()
+            return
+        }
+        if (selectedPack !in readyPacks) {
+            startDownload(selectedPack)
             return
         }
         val granted = ContextCompat.checkSelfPermission(
@@ -290,6 +280,23 @@ fun VoiceHisabSheet(
         } else {
             permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
         }
+    }
+
+    if (showModelManager) {
+        TinyAsrModelManagerDialog(
+            readyPacks = readyPacks,
+            downloadingPack = downloadProgress?.pack,
+            progress = downloadProgress,
+            diskSizeMbProvider = { modelManager.diskSizeMb(it) },
+            onDownloadPack = { startDownload(it) },
+            onDeletePack = { pack ->
+                if (pack == selectedPack && isListening) stopListeningInternal()
+                speechEngine.unloadCachedModel()
+                modelManager.deletePack(pack)
+                readyPacks = modelManager.readyPacks()
+            },
+            onDismiss = { showModelManager = false }
+        )
     }
 
     ModalBottomSheet(
@@ -350,7 +357,7 @@ fun VoiceHisabSheet(
                             text = when (uiState) {
                                 is VoiceAiUiState.Review -> "Check every number — edit anything if needed"
                                 is VoiceAiUiState.Parsing -> "Organizing your words into entries…"
-                                else -> "Just speak normally — AI organizes it for you"
+                                else -> "Telegram TinyASR on-device • EN, বাংলা & हिन्दी"
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -372,17 +379,27 @@ fun VoiceHisabSheet(
                     VoiceInputContent(
                         transcript = transcript,
                         onTranscriptChange = { transcript = it },
-                        isListening = isListening,
-                        speechAvailable = speechAvailable,
+                        engineStatus = engineStatus,
+                        audioLevel = audioLevel,
+                        selectedPack = selectedPack,
+                        readyPacks = readyPacks,
+                        downloadProgress = downloadProgress,
+                        downloadError = downloadError,
                         speechHint = speechHint,
                         isMorningOnboarding = isMorningOnboarding,
                         currentBalances = currentBalances,
-                        onToggleMic = { toggleMic() },
-                        onExampleSelected = { example ->
-                            stopListeningInternal()
-                            transcript = example
+                        onSelectPack = { pack ->
+                            if (isListening) stopListeningInternal()
+                            selectedPack = pack
+                            modelManager.setSelectedPack(pack)
+                            speechEngine.clearError()
+                            downloadError = null
                             speechHint = null
                         },
+                        onDownloadPack = { startDownload(selectedPack) },
+                        onCancelDownload = { cancelDownload() },
+                        onManageModelsClick = { showModelManager = true },
+                        onToggleMic = { toggleMic() },
                         onOrganizeClick = {
                             stopListeningInternal()
                             onParseTranscript(transcript)
@@ -433,28 +450,47 @@ fun VoiceHisabSheet(
 private fun VoiceInputContent(
     transcript: String,
     onTranscriptChange: (String) -> Unit,
-    isListening: Boolean,
-    speechAvailable: Boolean,
+    engineStatus: TinyAsrStatus,
+    audioLevel: Float,
+    selectedPack: TinyAsrLanguagePack,
+    readyPacks: Set<TinyAsrLanguagePack>,
+    downloadProgress: ModelDownloadProgress?,
+    downloadError: String?,
     speechHint: String?,
     isMorningOnboarding: Boolean,
     currentBalances: AccountBalances,
+    onSelectPack: (TinyAsrLanguagePack) -> Unit,
+    onDownloadPack: () -> Unit,
+    onCancelDownload: () -> Unit,
+    onManageModelsClick: () -> Unit,
     onToggleMic: () -> Unit,
-    onExampleSelected: (String) -> Unit,
     onOrganizeClick: () -> Unit
 ) {
+    val isListening = engineStatus is TinyAsrStatus.Listening
+    val isModelLoading = engineStatus is TinyAsrStatus.LoadingModel
+    val isFinalizing = engineStatus is TinyAsrStatus.Finalizing
+    val isMicActive = isListening || isModelLoading || isFinalizing
+    val isPackReady = selectedPack in readyPacks
+
     val scrollState = rememberScrollState()
     val infiniteTransition = rememberInfiniteTransition(label = "micPulse")
     val pulseScale by infiniteTransition.animateFloat(
         initialValue = 1f,
-        targetValue = 1.24f,
+        targetValue = 1.18f,
         animationSpec = infiniteRepeatable(
             animation = tween(850),
             repeatMode = RepeatMode.Reverse
         ),
         label = "pulseScale"
     )
+    val dynamicScale = (pulseScale + (audioLevel * 0.25f)).coerceAtMost(1.42f)
     val micBg by animateColorAsState(
-        targetValue = if (isListening) ZomatoCrimson else AiIndigo,
+        targetValue = when {
+            isListening -> ZomatoCrimson
+            isModelLoading || isFinalizing -> SaffronOrange
+            !isPackReady -> Color(0xFF64748B)
+            else -> AiIndigo
+        },
         animationSpec = tween(220),
         label = "micColor"
     )
@@ -464,13 +500,13 @@ private fun VoiceInputContent(
             listOf(
                 "Opening balances: Drawer, My Bank, AEPS Cash & AEPS Bank",
                 "Brought fresh cash today for Drawer and AEPS Cash",
-                "Set exact shop balances right now"
+                "Speak in English, বাংলা, or हिन्दी"
             )
         } else {
             listOf(
+                "Say cash deposited or withdrawn from Drawer / AEPS",
                 "Say AEPS cash given and commission fee",
                 "Say customer note, earned amount, and change returned",
-                "Say money moved between AEPS Bank and My Bank",
                 "Say shop expense or customer debt paid"
             )
         }
@@ -480,7 +516,7 @@ private fun VoiceInputContent(
         modifier = Modifier
             .fillMaxWidth()
             .verticalScroll(scrollState),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         // 4-account balance strip (Shop vs AEPS strictly separate)
@@ -532,71 +568,111 @@ private fun VoiceInputContent(
             }
         }
 
-        // Big Pulsing Mic Control
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.padding(vertical = 4.dp)
-        ) {
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier.size(104.dp)
+        // Telegram TinyASR offline language switcher
+        TinyAsrLanguageStrip(
+            selectedPack = selectedPack,
+            readyPacks = readyPacks,
+            downloadingPack = downloadProgress?.pack,
+            onSelectPack = onSelectPack,
+            onManageModelsClick = onManageModelsClick
+        )
+
+        if (!isPackReady) {
+            TinyAsrDownloadCard(
+                pack = selectedPack,
+                progress = downloadProgress,
+                errorMessage = downloadError,
+                onDownloadClick = onDownloadPack,
+                onCancelClick = onCancelDownload
+            )
+        } else {
+            // Big Pulsing Mic Control reacting to live audio level
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.padding(vertical = 2.dp)
             ) {
-                if (isListening) {
-                    Box(
-                        modifier = Modifier
-                            .size(90.dp)
-                            .scale(pulseScale)
-                            .clip(CircleShape)
-                            .background(ZomatoCrimson.copy(alpha = 0.18f))
-                    )
-                } else {
-                    Box(
-                        modifier = Modifier
-                            .size(92.dp)
-                            .clip(CircleShape)
-                            .background(AiIndigoContainer)
-                    )
-                }
-                Surface(
-                    shape = CircleShape,
-                    color = micBg,
-                    shadowElevation = 6.dp,
-                    modifier = Modifier
-                        .size(72.dp)
-                        .clip(CircleShape)
-                        .clickable(onClick = onToggleMic)
-                        .testTag("voice_ai_mic_button")
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier.size(104.dp)
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = if (isListening) Icons.Rounded.Stop else Icons.Rounded.Mic,
-                            contentDescription = if (isListening) "Stop listening" else "Tap to speak",
-                            tint = Color.White,
-                            modifier = Modifier.size(34.dp)
+                    if (isListening) {
+                        Box(
+                            modifier = Modifier
+                                .size(90.dp)
+                                .scale(dynamicScale)
+                                .clip(CircleShape)
+                                .background(ZomatoCrimson.copy(alpha = 0.18f))
+                        )
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .size(92.dp)
+                                .clip(CircleShape)
+                                .background(AiIndigoContainer)
                         )
                     }
+                    Surface(
+                        shape = CircleShape,
+                        color = micBg,
+                        shadowElevation = 6.dp,
+                        modifier = Modifier
+                            .size(72.dp)
+                            .clip(CircleShape)
+                            .clickable(enabled = !isFinalizing, onClick = onToggleMic)
+                            .testTag("voice_ai_mic_button")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            if (isModelLoading || isFinalizing) {
+                                CircularProgressIndicator(
+                                    color = Color.White,
+                                    strokeWidth = 3.dp,
+                                    modifier = Modifier.size(28.dp)
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = if (isListening) Icons.Rounded.Stop else Icons.Rounded.Mic,
+                                    contentDescription = if (isListening) "Stop listening" else "Tap to speak offline",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(34.dp)
+                                )
+                            }
+                        }
+                    }
                 }
-            }
 
-            Text(
-                text = when {
-                    isListening -> "Tap to stop listening"
-                    !speechAvailable -> "Voice mic unavailable — type below"
-                    else -> "Tap the mic & speak"
-                },
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.Bold,
-                color = if (isListening) ZomatoCrimson else MaterialTheme.colorScheme.onSurface
-            )
-
-            speechHint?.let { hint ->
                 Text(
-                    text = hint,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (isListening) ZomatoCrimson else MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center
+                    text = when (engineStatus) {
+                        is TinyAsrStatus.LoadingModel -> "Loading ${engineStatus.pack.displayName} model…"
+                        is TinyAsrStatus.Listening -> "Listening (${engineStatus.pack.nativeLabel}) • Tap to finish"
+                        is TinyAsrStatus.Finalizing -> "Finalizing words…"
+                        is TinyAsrStatus.Error -> "Couldn't listen — tap mic to retry"
+                        TinyAsrStatus.Idle -> "Tap mic & speak offline (${selectedPack.nativeLabel})"
+                    },
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = when {
+                        isListening -> ZomatoCrimson
+                        engineStatus is TinyAsrStatus.Error -> ZomatoCrimson
+                        isMicActive -> SaffronOrange
+                        else -> MaterialTheme.colorScheme.onSurface
+                    }
                 )
+
+                val displayHint = when {
+                    engineStatus is TinyAsrStatus.Error -> engineStatus.message
+                    engineStatus is TinyAsrStatus.Listening && engineStatus.sawPause ->
+                        "Pause heard — keep speaking or tap Stop when done"
+                    else -> speechHint
+                }
+                displayHint?.let { hint ->
+                    Text(
+                        text = hint,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (engineStatus is TinyAsrStatus.Error || isListening) ZomatoCrimson else MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center
+                    )
+                }
             }
         }
 
